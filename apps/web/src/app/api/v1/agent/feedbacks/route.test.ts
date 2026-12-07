@@ -5,6 +5,7 @@
  * on how the handler reaches them.
  */
 
+import { RECORDING_STEPS_VERSION } from "@/app/_domains/feedback/_helpers/read-recording-steps";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentApiPrisma,
@@ -17,6 +18,9 @@ import {
   resetAgentApiDoubles,
   REVIEWER_ID,
   SIGNED_ASSET_URL,
+  VIDEO_ID,
+  videoFeedbackRow,
+  videoRow,
 } from "../_helpers/agent-api-test-doubles";
 
 vi.mock("@workspace/db", async () => {
@@ -30,6 +34,11 @@ vi.mock("@/server/storage/get-signed-asset-url", async () => {
   return { getSignedAssetUrl: getSignedAssetUrlDouble };
 });
 
+const getStorageObjectDouble = vi.fn();
+vi.mock("@/server/storage/objects", () => ({
+  getStorageObject: getStorageObjectDouble,
+}));
+
 const { GET, POST } = await import("./route");
 
 const LIST_URL = `https://app.test/api/v1/agent/feedbacks?project=${PROJECT_PUBLIC_ID}`;
@@ -39,7 +48,14 @@ const feedbackRow = {
   id: "feedback_1",
   status: "new",
   comment: "The submit button does nothing",
+  videoId: null,
   pageUrl: "https://client.test/checkout",
+  startMs: null,
+  endMs: null,
+  frameX: null,
+  frameY: null,
+  frameWidth: null,
+  frameHeight: null,
   selector: "#submit",
   clickX: 12,
   clickY: 34,
@@ -51,8 +67,14 @@ const feedbackRow = {
   screenshot: { key: "shot.png", provider: "s3", bucket: "assets" },
   metadata: { source: "bugherd" },
   diagnosticTrail: null,
+  customMetadata: { userId: "user_42", beta: true },
   reviewer: { name: "Dana" },
   createdAt: new Date("2026-01-02T03:04:05.000Z"),
+  recordingId: null,
+  recordingDurationMs: null,
+  recordingFormatVersion: null,
+  recordingSteps: null,
+  recordingStepsVersion: null,
 };
 
 const createdRow = {
@@ -170,7 +192,9 @@ describe("GET /api/v1/agent/feedbacks", () => {
           id: "feedback_1",
           status: "new",
           comment: "The submit button does nothing",
+          videoId: null,
           pageUrl: "https://client.test/checkout",
+          selection: null,
           selector: "#submit",
           clickX: 12,
           clickY: 34,
@@ -182,8 +206,10 @@ describe("GET /api/v1/agent/feedbacks", () => {
           screenshotUrl: SIGNED_ASSET_URL,
           metadata: { source: "bugherd" },
           diagnosticTrail: null,
+          customMetadata: { userId: "user_42", beta: true },
           reviewerName: "Dana",
           createdAt: "2026-01-02T03:04:05.000Z",
+          recording: null,
         },
       ],
       count: 1,
@@ -205,6 +231,433 @@ describe("GET /api/v1/agent/feedbacks", () => {
       "text/markdown; charset=utf-8",
     );
     await expect(response.text()).resolves.toContain("# Feedback feedback_1");
+  });
+
+  it("carries the Custom metadata section in the markdown format", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([feedbackRow]);
+
+    const response = await GET(agentRequest(`${LIST_URL}&format=markdown`));
+
+    const markdown = await response.text();
+    expect(markdown).toContain(
+      "## Custom metadata\n\n- userId: user_42\n- beta: true",
+    );
+  });
+
+  it("returns null Custom metadata for a Feedback that has none", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([
+      { ...feedbackRow, customMetadata: null },
+    ]);
+
+    const response = await GET(agentRequest(LIST_URL));
+
+    await expect(response.json()).resolves.toMatchObject({
+      feedbacks: [{ customMetadata: null }],
+    });
+  });
+});
+
+describe("GET /api/v1/agent/feedbacks with a Recording", () => {
+  const SELECTION_AT = 1_794_400_060_000;
+  const cachedSteps = {
+    startedAt: SELECTION_AT - 20_000,
+    endedAt: SELECTION_AT,
+    steps: [
+      {
+        type: "click",
+        timestamp: SELECTION_AT - 4_000,
+        offsetMs: -4_000,
+        label: 'button "Save"',
+        selector: "#save",
+        detail: null,
+      },
+      {
+        type: "selection",
+        timestamp: SELECTION_AT,
+        offsetMs: 0,
+        label: null,
+        selector: "#submit",
+        detail: null,
+      },
+    ],
+  };
+  const withRecording = {
+    ...feedbackRow,
+    recordingId: "asset_recording",
+    recordingDurationMs: 20_000,
+    recordingFormatVersion: 1,
+  };
+  const withCachedSteps = {
+    ...withRecording,
+    recordingSteps: cachedSteps,
+    recordingStepsVersion: RECORDING_STEPS_VERSION,
+  };
+
+  it("summarizes the Recording with its cached step count in JSON", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([withCachedSteps]);
+
+    const response = await GET(agentRequest(LIST_URL));
+
+    await expect(response.json()).resolves.toMatchObject({
+      feedbacks: [{ recording: { durationMs: 20_000, stepCount: 2 } }],
+    });
+  });
+
+  it("gives a null step count until the steps are cached", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([
+      withRecording,
+      {
+        ...withCachedSteps,
+        recordingStepsVersion: RECORDING_STEPS_VERSION - 1,
+      },
+    ]);
+
+    const response = await GET(agentRequest(LIST_URL));
+
+    await expect(response.json()).resolves.toMatchObject({
+      feedbacks: [
+        { recording: { durationMs: 20_000, stepCount: null } },
+        { recording: { durationMs: 20_000, stepCount: null } },
+      ],
+    });
+  });
+
+  it("reads a Recording that has not reached the server as none", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([
+      { ...withRecording, recordingId: null },
+    ]);
+
+    const response = await GET(agentRequest(LIST_URL));
+
+    await expect(response.json()).resolves.toMatchObject({
+      feedbacks: [{ recording: null }],
+    });
+  });
+
+  it("adds the Recording line pointing to get_feedback in markdown", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([
+      withCachedSteps,
+      { ...withRecording, id: "feedback_3" },
+    ]);
+
+    const response = await GET(agentRequest(`${LIST_URL}&format=markdown`));
+
+    const markdown = await response.text();
+    expect(markdown).toContain(
+      "**Recording:** 20.0 s, 2 steps. Call `get_feedback` with id `feedback_1` to read its timeline.",
+    );
+    expect(markdown).toContain(
+      "**Recording:** 20.0 s. Call `get_feedback` with id `feedback_3` to read its timeline.",
+    );
+    expect(markdown).not.toContain("## Timeline");
+  });
+
+  describe("a narrated Recording", () => {
+    const trail = {
+      console: [{ level: "error", message: "Total failed", timestamp: 1 }],
+      network: [],
+    };
+    const narratedRow = {
+      ...withCachedSteps,
+      id: "feedback_narrated",
+      comment: "",
+      selector: null,
+      recordingDurationMs: 108_000,
+      recordingForm: "narrated",
+      diagnosticTrail: trail,
+      transcript: {
+        state: "ready",
+        firstSentence: "The total is wrong after I add a coupon.",
+      },
+    };
+    const removedRow = {
+      ...narratedRow,
+      id: "feedback_removed",
+      recordingId: null,
+      recordingDurationMs: null,
+      recordingFormatVersion: null,
+      recordingSteps: null,
+      recordingStepsVersion: null,
+      transcript: null,
+    };
+
+    it("summarizes the form and the first sentence, and leaves the Trail to get_feedback", async () => {
+      agentApiPrisma.feedback.findMany.mockResolvedValue([
+        narratedRow,
+        {
+          ...withCachedSteps,
+          recordingForm: "automatic",
+          diagnosticTrail: trail,
+        },
+      ]);
+
+      const response = await GET(agentRequest(LIST_URL));
+
+      const { feedbacks } = (await response.json()) as {
+        feedbacks: Record<string, unknown>[];
+      };
+      expect(feedbacks[0]).toMatchObject({
+        comment: "",
+        diagnosticTrail: null,
+        recording: {
+          form: "narrated",
+          durationMs: 108_000,
+          stepCount: 2,
+          firstSentence: "The total is wrong after I add a coupon.",
+        },
+      });
+      expect(feedbacks[1]).toMatchObject({
+        diagnosticTrail: trail,
+        recording: { form: "automatic", firstSentence: null },
+      });
+      expect(feedbacks[0]).not.toHaveProperty("narratedRecordingRemoved");
+    });
+
+    it.each([
+      ["pending", { state: "pending", firstSentence: "" }],
+      ["empty", { state: "empty", firstSentence: "" }],
+      ["unavailable", { state: "unavailable", firstSentence: "" }],
+      ["absent", null],
+    ])(
+      "gives a null first sentence while the transcript is %s",
+      async (_, transcript) => {
+        agentApiPrisma.feedback.findMany.mockResolvedValue([
+          { ...narratedRow, transcript },
+        ]);
+
+        const response = await GET(agentRequest(LIST_URL));
+
+        await expect(response.json()).resolves.toMatchObject({
+          feedbacks: [{ recording: { form: "narrated", firstSentence: null } }],
+        });
+      },
+    );
+
+    it("keeps the Trail out once the Recording was removed", async () => {
+      agentApiPrisma.feedback.findMany.mockResolvedValue([removedRow]);
+
+      const response = await GET(agentRequest(LIST_URL));
+
+      await expect(response.json()).resolves.toMatchObject({
+        feedbacks: [{ recording: null, diagnosticTrail: null }],
+      });
+    });
+
+    it("prints the narrated line and no Diagnostics in markdown", async () => {
+      agentApiPrisma.feedback.findMany.mockResolvedValue([
+        narratedRow,
+        removedRow,
+      ]);
+
+      const response = await GET(agentRequest(`${LIST_URL}&format=markdown`));
+
+      const markdown = await response.text();
+      expect(markdown).toContain(
+        '**Narrated recording:** 1 min 48 s, 2 steps. First sentence: "The total is wrong after I add a coupon.". Call `get_feedback` with id `feedback_narrated` to read its timeline and transcript.',
+      );
+      expect(markdown).toContain(
+        "The narrated Recording was removed and the Reviewer wrote no note.",
+      );
+      expect(markdown).not.toContain("## Diagnostics");
+      expect(markdown).not.toContain("Total failed");
+    });
+  });
+
+  it("never reads a Recording file", async () => {
+    agentApiPrisma.feedback.findMany.mockResolvedValue([
+      withRecording,
+      withCachedSteps,
+    ]);
+
+    await GET(agentRequest(LIST_URL));
+    await GET(agentRequest(`${LIST_URL}&format=markdown`));
+
+    expect(getStorageObjectDouble).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/v1/agent/feedbacks with the video filter", () => {
+  const VIDEO_URL = `${LIST_URL}&video=${VIDEO_ID}`;
+
+  /** The Video reads as absent unless it belongs to the queried Project. */
+  function seedVideo(row: typeof videoRow = videoRow) {
+    agentApiPrisma.video.findFirst.mockImplementation(
+      async ({ where }: { where: { id: string; projectId: string } }) =>
+        where.id === row.id && where.projectId === row.projectId ? row : null,
+    );
+  }
+
+  /** Narrows the stored rows the way the `where` clause does. */
+  function seedFeedbacks(
+    rows: Array<Record<string, unknown> & { videoId: string | null }>,
+  ) {
+    agentApiPrisma.feedback.findMany.mockImplementation(
+      async ({ where }: { where: { videoId?: string } }) =>
+        rows.filter(
+          (row) => where.videoId === undefined || row.videoId === where.videoId,
+        ),
+    );
+  }
+
+  beforeEach(() => {
+    seedVideo();
+    seedFeedbacks([feedbackRow, videoFeedbackRow]);
+  });
+
+  it("lists only that Video's Feedback, opened by the video block", async () => {
+    const response = await GET(agentRequest(VIDEO_URL));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      video: {
+        id: VIDEO_ID,
+        title: "Homepage walkthrough v1",
+        filename: "homepage-walkthrough.mp4",
+        durationMs: 94200,
+        width: 1920,
+        height: 1080,
+      },
+      feedbacks: [
+        {
+          id: "feedback_video_1",
+          status: "new",
+          comment: "The logo jumps when the menu opens",
+          videoId: VIDEO_ID,
+          pageUrl: null,
+          selection: {
+            startMs: 12340,
+            endMs: null,
+            point: { x: 0.42, y: 0.61 },
+            area: null,
+          },
+          selector: null,
+          clickX: null,
+          clickY: null,
+          viewportWidth: null,
+          viewportHeight: null,
+          browserName: "Chrome",
+          browserVersion: "142",
+          os: "macOS",
+          screenshotUrl: SIGNED_ASSET_URL,
+          metadata: null,
+          diagnosticTrail: null,
+          customMetadata: null,
+          reviewerName: "Curious Otter",
+          createdAt: "2026-11-04T09:12:33.000Z",
+          recording: null,
+        },
+      ],
+      count: 1,
+    });
+  });
+
+  it("types a range with an area in the selection", async () => {
+    seedFeedbacks([
+      {
+        ...videoFeedbackRow,
+        startMs: 41000,
+        endMs: 47500,
+        frameX: 0.1,
+        frameY: 0.2,
+        frameWidth: 0.45,
+        frameHeight: 0.5,
+      },
+    ]);
+
+    const response = await GET(agentRequest(VIDEO_URL));
+
+    await expect(response.json()).resolves.toMatchObject({
+      feedbacks: [
+        {
+          selection: {
+            startMs: 41000,
+            endMs: 47500,
+            point: null,
+            area: { x: 0.1, y: 0.2, width: 0.45, height: 0.5 },
+          },
+        },
+      ],
+    });
+  });
+
+  it("carries videoId on each item of an unfiltered listing and no video block", async () => {
+    const response = await GET(agentRequest(LIST_URL));
+
+    const body = (await response.json()) as {
+      feedbacks: Array<{ videoId: string | null }>;
+      count: number;
+    };
+    expect(body).not.toHaveProperty("video");
+    expect(body.feedbacks.map((f) => f.videoId)).toEqual([null, VIDEO_ID]);
+    expect(body.count).toBe(2);
+  });
+
+  it("says the Video, the time and the position in the markdown format", async () => {
+    const response = await GET(agentRequest(`${VIDEO_URL}&format=markdown`));
+
+    expect(response.status).toBe(200);
+    const markdown = await response.text();
+    expect(markdown).toContain(
+      [
+        "## Where to look",
+        "",
+        "**Video:** Homepage walkthrough v1",
+        "**When:** At 00:12.340 (12340 ms)",
+        "**Where on the frame:** Point at 42%, 61%",
+        "",
+        "## What's wrong",
+      ].join("\n"),
+    );
+  });
+
+  it("names the Video of a video item in an unfiltered markdown listing", async () => {
+    const response = await GET(agentRequest(`${LIST_URL}&format=markdown`));
+
+    const markdown = await response.text();
+    expect(markdown).toContain("**Page URL:** https://client.test/checkout");
+    expect(markdown).toContain(
+      [
+        "**Video:** Homepage walkthrough v1",
+        "**When:** At 00:12.340 (12340 ms)",
+        "**Where on the frame:** Point at 42%, 61%",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses the video and page_url filters together, naming the conflict", async () => {
+    const response = await GET(
+      agentRequest(`${VIDEO_URL}&page_url=https://client.test/checkout`),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "The video and page_url filters cannot be combined",
+      code: "VALIDATION_ERROR",
+    });
+    expect(agentApiPrisma.feedback.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects a video that is not a Video id", async () => {
+    const response = await GET(agentRequest(`${LIST_URL}&video=not-an-id`));
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({
+      error: "Validation failed",
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("reports a Video of another Project as not found", async () => {
+    seedVideo({ ...videoRow, projectId: "someone-elses-project" });
+
+    const response = await GET(agentRequest(VIDEO_URL));
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      error: "Video not found",
+      code: "NOT_FOUND",
+    });
+    expect(agentApiPrisma.feedback.findMany).not.toHaveBeenCalled();
   });
 });
 

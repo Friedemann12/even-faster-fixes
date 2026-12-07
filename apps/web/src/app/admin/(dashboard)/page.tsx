@@ -1,5 +1,5 @@
 import { DashboardPageContent } from "@/app/_components/dashboard/dashboard-page-content";
-import { HeadlineStrip } from "./_components/headline-strip";
+import { HeadlineStrip } from "@/app/admin/_components/headline-strip";
 import { EngagedOrganizationsCard } from "./_features/engaged-organizations-card/engaged-organizations-card.client";
 import { FeedbackSummary } from "./_features/feedback-summary.client";
 

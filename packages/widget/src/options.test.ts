@@ -24,6 +24,9 @@ describe("validateOptions", () => {
         position: DEFAULT_WIDGET_POSITION,
         labels: DEFAULT_LABELS,
         captureDiagnostics: true,
+        captureRecording: true,
+        captureScreenshot: true,
+        narratedRecording: true,
       },
     });
   });
@@ -36,6 +39,9 @@ describe("validateOptions", () => {
       position: "top-left",
       labels: { submitButton: "Send" },
       captureDiagnostics: false,
+      captureRecording: false,
+      captureScreenshot: false,
+      narratedRecording: false,
     });
 
     expect(result.valid && result.options).toMatchObject({
@@ -44,7 +50,52 @@ describe("validateOptions", () => {
       position: "top-left",
       labels: { submitButton: "Send" },
       captureDiagnostics: false,
+      captureRecording: false,
+      captureScreenshot: false,
+      narratedRecording: false,
     });
+  });
+
+  it.each([
+    [{ captureRecording: false }, { captureDiagnostics: true }],
+    [{ captureDiagnostics: false }, { captureRecording: true }],
+    [
+      { captureRecording: false, captureDiagnostics: false },
+      { narratedRecording: true },
+    ],
+    [
+      { narratedRecording: false },
+      { captureRecording: true, captureDiagnostics: true },
+    ],
+    [
+      { captureScreenshot: false },
+      {
+        captureRecording: true,
+        captureDiagnostics: true,
+        narratedRecording: true,
+      },
+    ],
+    [
+      { captureRecording: false, narratedRecording: false },
+      { captureScreenshot: true },
+    ],
+  ])("keeps the four capture switches independent: %j", (input, expected) => {
+    const result = validateOptions({ projectId: "proj_abc", ...input });
+
+    expect(result.valid && result.options).toMatchObject(expected);
+  });
+
+  it("handles an invalid captureRecording like captureDiagnostics", () => {
+    const result = validateOptions({
+      projectId: "proj_abc",
+      captureDiagnostics: "no",
+      captureRecording: "no",
+    });
+
+    expect(result.valid).toBe(true);
+    expect(result.valid && result.options.captureRecording).toBe(
+      result.valid && result.options.captureDiagnostics,
+    );
   });
 
   it.each([
@@ -55,10 +106,33 @@ describe("validateOptions", () => {
     ["labels", { projectId: "proj_abc", labels: "Send" }],
     ["labels", { projectId: "proj_abc", labels: null }],
     ["labels", { projectId: "proj_abc", labels: ["Send"] }],
+    ["customMetadata", { projectId: "proj_abc", customMetadata: "user_42" }],
+    ["customMetadata", { projectId: "proj_abc", customMetadata: 42 }],
+    ["customMetadata", { projectId: "proj_abc", customMetadata: null }],
   ])("rejects an invalid %s", (option, input) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     expect(validateOptions(input)).toMatchObject({ valid: false, option });
+  });
+
+  it.each([
+    ["an object", { release: "1.4.0" }],
+    ["a function", () => ({ userId: "user_42" })],
+  ])("accepts customMetadata as %s", (_, customMetadata) => {
+    const result = validateOptions({ projectId: "proj_abc", customMetadata });
+
+    expect(result.valid && result.options.customMetadata).toBe(customMetadata);
+  });
+
+  it("names customMetadata in the development error", () => {
+    const error = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+
+    validateOptions({ projectId: "proj_abc", customMetadata: "user_42" });
+
+    expect(error).toHaveBeenCalledOnce();
+    expect(error.mock.calls[0]?.[0]).toContain("`customMetadata`");
   });
 
   it("rejects input that is not an object", () => {
@@ -106,6 +180,9 @@ describe("validateDisplayOptions", () => {
         position: DEFAULT_WIDGET_POSITION,
         labels: DEFAULT_LABELS,
         captureDiagnostics: true,
+        captureRecording: true,
+        captureScreenshot: true,
+        narratedRecording: true,
       },
     });
   });

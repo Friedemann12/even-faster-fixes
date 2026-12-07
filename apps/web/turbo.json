@@ -9,7 +9,7 @@
     },
     "build": {
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**"],
+      "outputs": [".next/**", "!.next/cache/**", "public/recording-player/**"],
       "env": [
         "NODE_ENV",
         "DOMAIN_NAME",
@@ -19,6 +19,7 @@
         "BETTER_AUTH_SECRET",
         "BETTER_AUTH_URL",
         "BASE_URL",
+        "NEXT_RUNTIME",
 
         "SIGNUP_ALLOWED_EMAILS",
 
@@ -38,7 +39,12 @@
         "R2_SECRET_ACCESS_KEY",
 
         "FF_API_KEY",
-        "FF_API_ORIGIN"
+        "FF_API_ORIGIN",
+
+        "TRANSCRIPTION_PROVIDER",
+        "TRANSCRIPTION_API_KEY",
+        "TRANSCRIPTION_BASE_URL",
+        "TRANSCRIPTION_MODEL"
       ]
     }
   }

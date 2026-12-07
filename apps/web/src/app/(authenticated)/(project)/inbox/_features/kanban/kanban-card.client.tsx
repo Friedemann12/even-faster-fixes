@@ -1,12 +1,15 @@
 "use client";
 
-import { useDraggable } from "@dnd-kit/core";
+import { VideoSourceLine } from "@/app/_domains/video/_components/video-source-line";
+import { useSortable } from "@dnd-kit/sortable";
 import { Checkbox } from "@workspace/ui/components/checkbox";
 import { cn } from "@workspace/ui/lib/utils";
 import { formatDistanceToNow } from "date-fns";
 import { getWaitingDays, isWaitingTooLong } from "../../_helpers/board-summary";
 import type { ListFeedbackOutput } from "../../_services/list-feedback";
-import { getBoardStatusAppearance } from "./board-status-appearance";
+import { getFeedbackStatusAppearance } from "@/app/_domains/feedback/_components/feedback-status-appearance";
+import { FeedbackTitleText } from "../../_components/feedback-title-text";
+import { NarratedRecordingChip } from "../../_components/narrated-recording-chip";
 import { AssigneeAvatar, WaitingChip } from "./kanban-card-parts";
 
 type FeedbackItem = ListFeedbackOutput[number];
@@ -15,6 +18,9 @@ type KanbanCardProps = {
   feedback: FeedbackItem;
   isSelected: boolean;
   isDraggable: boolean;
+  // Lets the other cards make room while dragging, which only the Manual sort
+  // persists.
+  isSortable: boolean;
   onToggleSelect: (id: string) => void;
   onSelect: (id: string) => void;
 };
@@ -48,10 +54,14 @@ function KanbanCardView({
   onToggleSelect,
   onSelect,
 }: KanbanCardViewProps) {
-  const appearance = getBoardStatusAppearance(feedback.status);
+  const appearance = getFeedbackStatusAppearance(feedback.status);
   const StatusIcon = appearance.icon;
   const now = new Date();
   const isWaiting = isWaitingTooLong(feedback, now);
+  const narratedDurationMs =
+    feedback.recording?.form === "narrated"
+      ? feedback.recording.durationMs
+      : null;
 
   return (
     <div
@@ -88,15 +98,35 @@ function KanbanCardView({
       />
 
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-3 text-sm leading-snug">{feedback.comment}</p>
+        <FeedbackTitleText
+          className="line-clamp-3 text-sm leading-snug"
+          text={feedback.comment}
+          source={feedback.titleSource}
+        />
 
-        <p className="mt-1 truncate text-xs text-muted-foreground">
-          {formatPagePath(feedback.pageUrl)}
-        </p>
+        {feedback.videoTitle !== null ? (
+          <VideoSourceLine
+            className="mt-1"
+            title={feedback.videoTitle}
+            startMs={feedback.startMs}
+            endMs={feedback.endMs}
+          />
+        ) : (
+          feedback.pageUrl && (
+            <p className="mt-1 truncate text-xs text-muted-foreground">
+              {formatPagePath(feedback.pageUrl)}
+            </p>
+          )
+        )}
 
-        {isWaiting && (
+        {(isWaiting || narratedDurationMs !== null) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <WaitingChip days={getWaitingDays(feedback.createdAt, now)} />
+            {narratedDurationMs !== null && (
+              <NarratedRecordingChip durationMs={narratedDurationMs} />
+            )}
+            {isWaiting && (
+              <WaitingChip days={getWaitingDays(feedback.createdAt, now)} />
+            )}
           </div>
         )}
 
@@ -119,17 +149,33 @@ export function KanbanCard({
   feedback,
   isSelected,
   isDraggable,
+  isSortable,
   onToggleSelect,
   onSelect,
 }: KanbanCardProps) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    isDragging,
+    transform,
+    transition,
+  } = useSortable({
     id: feedback.id,
-    data: { feedback },
+    data: { status: feedback.status },
     disabled: !isDraggable,
   });
 
+  const style =
+    isSortable && transform
+      ? {
+          transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`,
+          transition,
+        }
+      : undefined;
+
   return (
-    <div ref={setNodeRef} {...listeners} {...attributes}>
+    <div ref={setNodeRef} style={style} {...listeners} {...attributes}>
       <KanbanCardView
         feedback={feedback}
         isSelected={isSelected}

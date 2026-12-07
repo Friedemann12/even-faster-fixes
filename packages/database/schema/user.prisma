@@ -20,8 +20,15 @@ model User {
   members     Member[]
   invitations Invitation[]
 
+  testimonialRequest TestimonialRequest?
+  testimonials       Testimonial[]
+
   // Asset relations
   uploadedAssets Asset[] @relation("AssetUploader")
+  uploadedVideos Video[] @relation("VideoUploader")
+
+  createdWebhookEndpoints  WebhookEndpoint[] @relation("WebhookEndpointCreatedBy")
+  disabledWebhookEndpoints WebhookEndpoint[] @relation("WebhookEndpointDisabledBy")
 
   @@unique([email])
   @@map("user")
