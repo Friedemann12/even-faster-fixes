@@ -1,0 +1,31 @@
+// Fork: upstream keeps these two models in subscription.prisma, which this fork
+// removed with billing. Their tables still come from upstream's migrations, and
+// the narrated Recording upload writes a usage row, so the models live here.
+
+// One row per narrated Recording accepted. It holds no reference to its
+// Feedback; only the Organization's deletion clears it.
+model NarratedRecordingUsage {
+  id        String   @id @default(uuid())
+  // The instant the upload was accepted, by the server's clock.
+  createdAt DateTime @default(now())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("narrated_recording_usage")
+}
+
+// Unused in this fork (no Plans, no limit email); kept so the schema matches
+// the table upstream's migration creates.
+model NarratedRecordingLimitNotice {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  windowKey String
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, windowKey])
+  @@map("narrated_recording_limit_notice")
+}

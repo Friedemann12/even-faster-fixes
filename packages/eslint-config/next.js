@@ -35,6 +35,9 @@ const schemaPurityOptions = {
     // A pure string helper: the domain schema normalises a host name inside a
     // `transform`, and the helper has no import of its own.
     "/_domains/project/_helpers/normalize-domain$",
+    // The Webhook event type catalogue (a Zod enum) and the webhook limits (bare
+    // constants): neither module imports anything but `zod`.
+    "/_domains/webhooks/_helpers/(webhook-event-type|webhook-limits)$",
     // The plan and status vocabulary of the subscription domain, read through
     // that domain's barrel, which is the only sanctioned cross-domain
     // specifier. The values are enums; the barrel's other exports are client
@@ -106,29 +109,45 @@ const serviceVerbOptions = {
   writeVerbs: [
     "accept",
     "add",
+    "apply",
+    "claim",
     "complete",
+    "converge",
     "create",
+    "decline",
     "delete",
+    "disable",
     "disconnect",
+    "enable",
+    "expire",
     "handle",
     "impersonate",
     "leave",
     "link",
+    "move",
     "notify",
+    "open",
+    "publish",
+    "purge",
     "refresh",
     "regenerate",
     "register",
+    "redeliver",
     "reject",
     "request",
     "require",
     "reset",
+    "replace",
     "restore",
     "revoke",
+    "rotate",
+    "run",
     "select",
     "send",
     "set",
     "sign",
     "stop",
+    "submit",
     "sync",
     "toggle",
     "unlink",
@@ -164,13 +183,18 @@ const rawTailwindColorOptions = {
   allowPatterns: [
     "^fill-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\\d{2,3}$",
   ],
-  // The home page illustrations only: drawn mock screens keep fixed colours on
-  // purpose, independently of the theme.
+  // The home page and feature page illustrations only: drawn mock screens keep
+  // fixed colours on purpose, independently of the theme.
   ignorePathPatterns: [
-    "/\\(home\\)/_features/hero/hero-flow-animation\\.client\\.tsx$",
+    "/\\(home\\)/_features/hero/hero-flow-[^/]+\\.tsx$",
     "/\\(home\\)/_features/how-it-works/flow-animations\\.tsx$",
     "/\\(home\\)/_features/before-after-section\\.tsx$",
     "/\\(home\\)/_features/problem/problem-chat-animation\\.client\\.tsx$",
+    "/\\(home\\)/_features/context/context-illustrations\\.tsx$",
+    "/features/website-annotation/_components/illustrations/[^/]+\\.tsx$",
+    "/features/actionable-bug-reports/_components/illustrations/[^/]+\\.tsx$",
+    "/features/narrated-recording/_components/illustrations/[^/]+\\.tsx$",
+    "/features/_components/typed-never-captured-animation\\.tsx$",
   ],
 };
 
@@ -218,23 +242,25 @@ const layerImportRows = [
   {
     name: "a helper is pure",
     sourcePathPattern: "(^|/)_helpers/",
-    // The five modules that build a response or a request rather than doing
+    // The seven modules that build a response or a request rather than doing
     // IO. `_helpers/` purity is about IO, and `NextResponse.json(…)` is a value
     // constructor, so each of these is a pure function that happens to name a
     // framework type. Named file by file so the exception cannot grow into a
     // pattern.
     //
-    // The three mappers are the scope-local error responses of the published
-    // APIs: the widget and agent contracts are bodies that installed clients
+    // The four mappers are the scope-local error responses of the published
+    // APIs: the widget, agent and review contracts are bodies that clients
     // already parse, so they are written once per scope rather than per route
-    // (ADR-0012). The two test-double modules build a `NextRequest` fixture and
-    // nothing under `src/` imports them at runtime.
+    // (ADR-0012). The three test-double modules build a `NextRequest` fixture
+    // and nothing under `src/` imports them at runtime.
     exemptPathPatterns: [
       "/src/app/api/v1/agent/_helpers/agent-error\\.ts$",
       "/src/app/api/v1/agent/_helpers/is-auth-failure\\.ts$",
       "/src/app/api/v1/agent/_helpers/agent-api-test-doubles\\.ts$",
       "/src/app/api/v1/feedback/_helpers/widget-error-response\\.ts$",
       "/src/app/api/v1/feedback/_helpers/widget-api-test-doubles\\.ts$",
+      "/src/app/api/v1/review/_helpers/review-error\\.ts$",
+      "/src/app/api/v1/review/_helpers/review-api-test-doubles\\.ts$",
     ],
     forbiddenPatterns: [
       "^@workspace/db(/|$)",
@@ -308,6 +334,18 @@ const layerImportRows = [
     message:
       "The database package is imported through its public entry points (ADR-0013): `@workspace/db` for the client instance, `@workspace/db/types` for Prisma row and input types, `@workspace/db/generated/prisma/enums` for the generated enums. Everything else inside the package is private to it.",
   },
+  {
+    name: "the replayer runs in the player document only",
+    sourcePathPattern: "/src/",
+    // The player document's script, bundled on its own by
+    // `pnpm build:recording-player` and never by Next.js.
+    exemptPathPatterns: [
+      "/src/app/recording-player/_features/play-recording\\.ts$",
+    ],
+    forbiddenPatterns: ["^@rrweb/replay(/|$)"],
+    message:
+      "A Recording plays in the player document, framed by the dashboard under its own Content Security Policy (ADR-0023); the replayer is never mounted in a page of the app. Drive the player document through the protocol in `_domains/feedback/_helpers/recording-player-protocol.ts`.",
+  },
 ];
 
 // The server folder holds wiring and cross-cutting abstractions only, so it
@@ -321,6 +359,9 @@ const serverDeepImportExemptions = [
   // Composition: the Better Auth database hooks call the Organization slug
   // service on sign-up.
   "**/src/server/auth/config/database-hooks.ts",
+  // Composition: the Better Auth Organization hooks close the Organization's
+  // pending Testimonial request before it is deleted.
+  "**/src/server/auth/plugins/organization.tsx",
   // Fixture, not production coupling: the mapping test names a real
   // second-level domain error so the assertion holds for a shipped subclass.
   "**/src/server/trpc/domain-error-mapping.test.ts",
@@ -385,7 +426,12 @@ const notDisableableRules = [
 export const nextJsConfig = withBinarySeverity([
   // Next.js and Fumadocs write these; they are build output, not source.
   {
-    ignores: [".next/**", ".source/**", "next-env.d.ts"],
+    ignores: [
+      ".next/**",
+      ".source/**",
+      "next-env.d.ts",
+      "public/recording-player/**",
+    ],
   },
   ...baseConfig,
   {
@@ -584,6 +630,11 @@ export const nextJsConfig = withBinarySeverity([
           structuralCheckPathPatterns: [
             "/src/app/_domains/domain-cycles\\.test\\.ts$",
             "/src/mdx-no-em-dash\\.test\\.ts$",
+            "/src/competitor-price-literals\\.test\\.ts$",
+            "/src/plan-facts\\.test\\.ts$",
+            "/src/former-api-names\\.test\\.ts$",
+            "/src/widget-labels-documented\\.test\\.ts$",
+            "/src/webhook-events-documented\\.test\\.ts$",
             "/src/server/server-only-alias\\.test\\.ts$",
             // Not structural: it tests the error formatter of `trpc.ts` under
             // a behaviour name. Listed until it is renamed `trpc.test.ts`.

@@ -1,4 +1,9 @@
 import type { FeedbackStatus } from "@/app/_domains/feedback";
+import { prismaStatusConvergence } from "@/app/_domains/integration/_services/_prisma-status-convergence";
+import {
+  updateStatus,
+  type StatusConvergence,
+} from "@/app/_domains/integration/_services/update-status";
 import { NotFoundError } from "@/server/errors/domain-errors";
 import { prisma } from "@workspace/db";
 
@@ -18,6 +23,7 @@ type UpdateFeedbackStatusInput = {
 export async function updateFeedbackStatus(
   { feedbackId, status, organizationProjects }: UpdateFeedbackStatusInput,
   db: typeof prisma = prisma,
+  convergence: StatusConvergence = prismaStatusConvergence(db),
 ) {
   const feedback = await db.feedback.findFirst({
     where: {
@@ -33,9 +39,16 @@ export async function updateFeedbackStatus(
   }
 
   const previousStatus = feedback.status;
-  const updated = await db.feedback.update({
+
+  // An `agent` actor writes and converges the Trackers only on a real change:
+  // an agent looping over a queue re-sets the Status it already read (ADR-0007).
+  await updateStatus(
+    { feedbackIds: [feedback.id], status, actor: "agent" },
+    convergence,
+  );
+
+  const updated = await db.feedback.findUniqueOrThrow({
     where: { id: feedback.id },
-    data: { status },
     select: { id: true, status: true, updatedAt: true },
   });
 

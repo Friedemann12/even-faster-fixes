@@ -11,6 +11,13 @@ export type FeedbackStatus = "new" | "in_progress" | "resolved" | "closed";
 export type WidgetConfig = {
   enabled: boolean;
   branding: boolean;
+  /**
+   * Whether the narrated Recording is offered. Absent from a server older than
+   * the feature, which means not offered.
+   */
+  narratedRecordingOffered?: boolean;
+  /** The longest narrated Recording the server takes, in seconds. */
+  narratedRecordingMaxDurationSeconds?: number;
 };
 
 export type FeedbackReviewer = {
@@ -30,6 +37,11 @@ export type FeedbackItem = {
   reviewer: FeedbackReviewer;
   createdAt: string;
   metadata?: Record<string, unknown> | null;
+  /**
+   * The narrated Recording this Feedback is about, which then has no Selection.
+   * `null` or absent for any other Feedback, and from a server older than it.
+   */
+  narratedRecording?: { durationMs: number } | null;
 };
 
 export type FeedbackListResponse = {
@@ -42,6 +54,8 @@ export type ConsoleEntry = {
   level: ConsoleLevel;
   message: string;
   timestamp: number;
+  /** How many consecutive identical messages this entry stands for. */
+  count?: number;
 };
 
 export type NetworkEntry = {
@@ -55,7 +69,44 @@ export type NetworkEntry = {
 export type DiagnosticTrail = {
   console: ConsoleEntry[];
   network: NetworkEntry[];
+  /** Entries left out of each stream to keep the Trail within its budget. */
+  leftOut?: { console: number; network: number };
 };
+
+export type CustomMetadataValue = string | number | boolean | null;
+
+// Flat key/value pairs the host site declares; see normalizeCustomMetadata for
+// the limits the Widget and the server both apply.
+export type CustomMetadata = Record<string, CustomMetadataValue>;
+
+type ViewportRect = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+/** The clicked element's box and the click point inside it. */
+export type ElementSelectionGeometry = {
+  viewport: { width: number; height: number };
+  element: ViewportRect;
+  click: { x: number; y: number };
+};
+
+/** The rectangle the Reviewer dragged; its container is kept in the element fields. */
+export type AreaSelectionGeometry = {
+  viewport: { width: number; height: number };
+  area: ViewportRect;
+};
+
+/**
+ * Where the Selection sat in the Reviewer's viewport when they made it, in
+ * viewport CSS pixels. Stored under the `selection` key of the Feedback
+ * metadata so the inbox can draw the Selection frame over the Screenshot.
+ * The form is told apart by its content: `element` and `click`, or `area`.
+ */
+export type SelectionGeometry =
+  ElementSelectionGeometry | AreaSelectionGeometry;
 
 export type CreateFeedbackData = {
   comment: string;
@@ -70,7 +121,78 @@ export type CreateFeedbackData = {
   viewportHeight?: number;
   metadata?: Record<string, unknown>;
   diagnosticTrail?: DiagnosticTrail;
+  customMetadata?: CustomMetadata;
+  /** Declares that a Recording upload follows the creation. */
+  recordingFollows?: boolean;
 };
+
+/** What travels with a Recording file, beside the gzip body itself. */
+export type RecordingDetails = {
+  durationMs: number;
+  /** The replay format version the Widget wrote the events in. */
+  formatVersion: number;
+};
+
+/** One audio segment of a narrated Recording, described beside its bytes. */
+export type NarratedRecordingAudioSegment = {
+  /** As `MediaRecorder` reported it, codecs included. */
+  contentType: string;
+  /** On the Recording's clock: wall-clock milliseconds, as its events. */
+  startedAt: number;
+  durationMs: number;
+};
+
+/** What the Reviewer's browser says about the language they speak. */
+export type LanguageHint = {
+  languages: string[];
+  documentLang?: string;
+};
+
+/** The Feedback data of a narrated Recording upload, sent as its `data` part. */
+export type NarratedRecordingData = {
+  /** The written note, empty or absent when the Reviewer only spoke. */
+  comment?: string;
+  /** The page where the Recording started. */
+  pageUrl: string;
+  browserName?: string;
+  browserVersion?: string;
+  os?: string;
+  viewportWidth?: number;
+  viewportHeight?: number;
+  metadata?: Record<string, unknown>;
+  diagnosticTrail?: DiagnosticTrail;
+  customMetadata?: CustomMetadata;
+  durationMs: number;
+  /** The events format version the Widget wrote the events in. */
+  formatVersion: number;
+  languageHint?: LanguageHint;
+  /** In the order of `NarratedRecordingUpload.audio`. */
+  audioSegments: NarratedRecordingAudioSegment[];
+};
+
+export type NarratedRecordingUpload = {
+  /** Generated when the Recording started; a retry sends the same one. */
+  recordingId: string;
+  data: NarratedRecordingData;
+  /** The gzipped events file. */
+  events: Blob;
+  /** One Blob per audio segment, in the order of `data.audioSegments`. */
+  audio: Blob[];
+};
+
+export type NarratedRecordingUploadOptions = {
+  /** Called with the share of the body sent so far, from 0 to 1. */
+  onProgress?: (fraction: number) => void;
+};
+
+/**
+ * How a narrated Recording upload ended. The Plan refusal is final, any other
+ * failure (a network error included) may be retried with the same identifier.
+ */
+export type NarratedRecordingUploadResult =
+  | { outcome: "sent"; feedback: CreateFeedbackResponse }
+  | { outcome: "plan-refused" }
+  | { outcome: "failed"; status: number };
 
 export type UpdateFeedbackData = {
   comment: string;
@@ -117,4 +239,24 @@ export type FeedbackClient = {
     screenshot: Blob,
     reviewerToken: string,
   ): Promise<void>;
+  /**
+   * Optional so a client injected before Recording existed keeps working: the
+   * Widget attaches no Recording when it is absent.
+   */
+  attachRecording?(
+    feedbackId: string,
+    recording: Blob,
+    details: RecordingDetails,
+    reviewerToken: string,
+  ): Promise<void>;
+  /**
+   * Optional so a client injected before the narrated Recording existed, such
+   * as the marketing demo's, keeps compiling: the Widget does not offer the
+   * narrated Recording when it is absent.
+   */
+  sendNarratedRecording?(
+    upload: NarratedRecordingUpload,
+    reviewerToken: string,
+    options?: NarratedRecordingUploadOptions,
+  ): Promise<NarratedRecordingUploadResult>;
 };

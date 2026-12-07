@@ -25,6 +25,18 @@ export function readScriptOptions(
   if (captureDiagnostics !== null) {
     options.captureDiagnostics = captureDiagnostics.trim() !== "false";
   }
+  const captureRecording = script.getAttribute("data-capture-recording");
+  if (captureRecording !== null) {
+    options.captureRecording = captureRecording.trim() !== "false";
+  }
+  const captureScreenshot = script.getAttribute("data-capture-screenshot");
+  if (captureScreenshot !== null) {
+    options.captureScreenshot = captureScreenshot.trim() !== "false";
+  }
+  const narratedRecording = script.getAttribute("data-narrated-recording");
+  if (narratedRecording !== null) {
+    options.narratedRecording = narratedRecording.trim() !== "false";
+  }
   return options;
 }
 

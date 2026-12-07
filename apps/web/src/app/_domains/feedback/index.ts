@@ -1,4 +1,54 @@
 // Public surface of the feedback domain.
-export { FeedbackStatusEnum } from "./_helpers/feedback-status";
+export {
+  FeedbackStatusEnum,
+  OPEN_FEEDBACK_STATUSES,
+} from "./_helpers/feedback-status";
 export type { FeedbackStatus } from "./_types/feedback-status";
-export { formatDiagnosticTrailLines } from "./_helpers/format-feedback-markdown";
+export {
+  formatCustomMetadataLines,
+  formatDiagnosticTrailLines,
+} from "./_helpers/format-feedback-markdown";
+export { fitTimeline, isShortTimelineEntry } from "./_helpers/cut-timeline";
+export { toAgentFeedbackListItem } from "./_helpers/agent-feedback-serializer";
+export { readAgentTranscript } from "./_helpers/read-agent-transcript";
+export { formatConsoleRepeat } from "./_helpers/format-diagnostic-entry";
+export {
+  formatTimelineLines,
+  formatTimelineNotes,
+  formatTimelineStep,
+  formatTimelineTime,
+  type TimelineClock,
+  type TimelineLeftOut,
+} from "./_helpers/format-timeline-lines";
+export {
+  mergeDiagnosticTrail,
+  mergeRecordingTimeline,
+  type RecordingTimeline,
+  type RecordingTimelineEntry,
+} from "./_helpers/merge-recording-timeline";
+export {
+  type CachedRecordingSteps,
+  readCachedRecordingSteps,
+} from "./_helpers/read-cached-recording-steps";
+export {
+  NARRATED_RECORDING_MAX_DURATION_SECONDS,
+  RECORDING_FORMAT_VERSION_BY_FORM,
+  RECORDING_MAX_DECOMPRESSED_BYTES,
+} from "./_helpers/recording-format";
+export {
+  describeSelectionArea,
+  readPageSelection,
+} from "./_helpers/read-page-selection";
+export {
+  RECORDING_STEPS_VERSION,
+  readRecordingSteps,
+} from "./_helpers/read-recording-steps";
+export {
+  FEEDBACK_TITLE_TRANSCRIPT_SELECT,
+  type FeedbackTitleOrigin,
+  type FeedbackTitleSource,
+  formatNarratedRecordingDuration,
+  getFeedbackTitle,
+  readFeedbackTitle,
+  readTitleFirstSentence,
+} from "./_helpers/get-feedback-title";

@@ -32,6 +32,9 @@ describe("readScriptOptions", () => {
           "data-color": "#ff0000",
           "data-position": "top-left",
           "data-capture-diagnostics": "true",
+          "data-capture-recording": "true",
+          "data-capture-screenshot": "true",
+          "data-narrated-recording": "true",
         }),
       ),
     ).toEqual({
@@ -40,6 +43,9 @@ describe("readScriptOptions", () => {
       color: "#ff0000",
       position: "top-left",
       captureDiagnostics: true,
+      captureRecording: true,
+      captureScreenshot: true,
+      narratedRecording: true,
     });
   });
 
@@ -57,6 +63,65 @@ describe("readScriptOptions", () => {
         }),
       ),
     ).toMatchObject({ captureDiagnostics: expected });
+  });
+
+  it.each([
+    ["false", false],
+    [" false ", false],
+    ["true", true],
+    ["", true],
+    ["off", true],
+  ])("reads data-capture-recording=%j as %s", (value, expected) => {
+    expect(
+      readScriptOptions(
+        tag({ "data-project-id": "proj_abc", "data-capture-recording": value }),
+      ),
+    ).toMatchObject({ captureRecording: expected });
+  });
+
+  it.each([
+    ["false", false],
+    [" false ", false],
+    ["true", true],
+    ["", true],
+    ["off", true],
+  ])("reads data-capture-screenshot=%j as %s", (value, expected) => {
+    expect(
+      readScriptOptions(
+        tag({
+          "data-project-id": "proj_abc",
+          "data-capture-screenshot": value,
+        }),
+      ),
+    ).toEqual({ projectId: "proj_abc", captureScreenshot: expected });
+  });
+
+  it.each([
+    ["false", false],
+    [" false ", false],
+    ["true", true],
+    ["", true],
+    ["off", true],
+  ])("reads data-narrated-recording=%j as %s", (value, expected) => {
+    expect(
+      readScriptOptions(
+        tag({
+          "data-project-id": "proj_abc",
+          "data-narrated-recording": value,
+        }),
+      ),
+    ).toEqual({ projectId: "proj_abc", narratedRecording: expected });
+  });
+
+  it("reads each capture attribute on its own", () => {
+    expect(
+      readScriptOptions(
+        tag({
+          "data-project-id": "proj_abc",
+          "data-capture-recording": "false",
+        }),
+      ),
+    ).toEqual({ projectId: "proj_abc", captureRecording: false });
   });
 
   it("passes invalid values through for init to validate", () => {

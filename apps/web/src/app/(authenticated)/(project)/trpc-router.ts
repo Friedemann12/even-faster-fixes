@@ -1,3 +1,13 @@
+import { completeVideoUpload } from "@/app/_domains/video/_services/complete-video-upload";
+import { CompleteVideoUploadSchema } from "@/app/_domains/video/_services/complete-video-upload.schema";
+import { deleteVideo } from "@/app/_domains/video/_services/delete-video";
+import { DeleteVideoSchema } from "@/app/_domains/video/_services/delete-video.schema";
+import { replaceVideoShareLink } from "@/app/_domains/video/_services/replace-video-share-link";
+import { ReplaceVideoShareLinkSchema } from "@/app/_domains/video/_services/replace-video-share-link.schema";
+import { updateVideoAnnotationsOpen } from "@/app/_domains/video/_services/update-video-annotations-open";
+import { UpdateVideoAnnotationsOpenSchema } from "@/app/_domains/video/_services/update-video-annotations-open.schema";
+import { updateVideoTitle } from "@/app/_domains/video/_services/update-video-title";
+import { UpdateVideoTitleSchema } from "@/app/_domains/video/_services/update-video-title.schema";
 import { protectedProcedure, router } from "@/server/trpc/trpc";
 import { createReviewer } from "./reviewers/_services/create-reviewer";
 import { CreateReviewerSchema } from "./reviewers/_services/create-reviewer.schema";
@@ -23,22 +33,44 @@ import { countNewFeedback } from "./inbox/_services/count-new-feedback";
 import { CountNewFeedbackSchema } from "./inbox/_services/count-new-feedback.schema";
 import { deleteFeedback } from "./inbox/_services/delete-feedback";
 import { DeleteFeedbackSchema } from "./inbox/_services/delete-feedback.schema";
+import { deleteFeedbackRecording } from "./inbox/_services/delete-feedback-recording";
+import { requestFeedbackTranscript } from "./inbox/_services/request-feedback-transcript";
+import { RequestFeedbackTranscriptSchema } from "./inbox/_services/request-feedback-transcript.schema";
+import { DeleteFeedbackRecordingSchema } from "./inbox/_services/delete-feedback-recording.schema";
 import { deleteFeedbacks } from "./inbox/_services/delete-feedbacks";
 import { DeleteFeedbacksSchema } from "./inbox/_services/delete-feedbacks.schema";
+import { countFeedbackDiagnostics } from "./inbox/_services/count-feedback-diagnostics";
+import { CountFeedbackDiagnosticsSchema } from "./inbox/_services/count-feedback-diagnostics.schema";
 import { getFeedbackDiagnostics } from "./inbox/_services/get-feedback-diagnostics";
 import { GetFeedbackDiagnosticsSchema } from "./inbox/_services/get-feedback-diagnostics.schema";
+import { getRecordingPlayback } from "./inbox/_services/get-recording-playback";
+import { GetRecordingPlaybackSchema } from "./inbox/_services/get-recording-playback.schema";
+import { getFeedbackMarkdown } from "./inbox/_services/get-feedback-markdown";
+import { GetFeedbackMarkdownSchema } from "./inbox/_services/get-feedback-markdown.schema";
 import { listArchivedFeedback } from "./inbox/_services/list-archived-feedback";
 import { ListArchivedFeedbackSchema } from "./inbox/_services/list-archived-feedback.schema";
-import { listDistinctPageUrls } from "./inbox/_services/list-distinct-page-urls";
-import { ListDistinctPageUrlsSchema } from "./inbox/_services/list-distinct-page-urls.schema";
+import { listSources } from "./inbox/_services/list-sources";
+import { ListSourcesSchema } from "./inbox/_services/list-sources.schema";
 import { listFeedback } from "./inbox/_services/list-feedback";
 import { ListFeedbackSchema } from "./inbox/_services/list-feedback.schema";
+import { moveFeedback } from "./inbox/_services/move-feedback";
+import { MoveFeedbackSchema } from "./inbox/_services/move-feedback.schema";
+import { restoreFeedbacks } from "./inbox/_services/restore-feedbacks";
+import { RestoreFeedbacksSchema } from "./inbox/_services/restore-feedbacks.schema";
 import { updateFeedbackAssignee } from "./inbox/_services/update-feedback-assignee";
 import { UpdateFeedbackAssigneeSchema } from "./inbox/_services/update-feedback-assignee.schema";
 import { updateFeedbackStatus } from "./inbox/_services/update-feedback-status";
 import { UpdateFeedbackStatusSchema } from "./inbox/_services/update-feedback-status.schema";
 import { updateFeedbacksStatus } from "./inbox/_services/update-feedbacks-status";
 import { UpdateFeedbacksStatusSchema } from "./inbox/_services/update-feedbacks-status.schema";
+import { getVideo } from "./videos/[videoId]/_services/get-video";
+import { GetVideoSchema } from "./videos/[videoId]/_services/get-video.schema";
+import { getVideoFeedbackExport } from "./videos/[videoId]/_services/get-video-feedback-export";
+import { GetVideoFeedbackExportSchema } from "./videos/[videoId]/_services/get-video-feedback-export.schema";
+import { getVideoUsage } from "./videos/_services/get-video-usage";
+import { GetVideoUsageSchema } from "./videos/_services/get-video-usage.schema";
+import { listVideos } from "./videos/_services/list-videos";
+import { ListVideosSchema } from "./videos/_services/list-videos.schema";
 
 // Every denial of the migrated operations reads a loaded row (the Project, or
 // the Feedback and its Project), so all of them live in their service;
@@ -128,6 +160,75 @@ export const projectsRouter = router({
         }),
       ),
   }),
+  video: router({
+    list: protectedProcedure.input(ListVideosSchema).query(({ input, ctx }) =>
+      listVideos({
+        projectId: input.projectId,
+        userId: ctx.session.user.id,
+      }),
+    ),
+    get: protectedProcedure
+      .input(GetVideoSchema)
+      .query(({ input, ctx }) =>
+        getVideo({ videoId: input.videoId, userId: ctx.session.user.id }),
+      ),
+    getUsage: protectedProcedure
+      .input(GetVideoUsageSchema)
+      .query(({ input, ctx }) =>
+        getVideoUsage({
+          projectId: input.projectId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    completeUpload: protectedProcedure
+      .input(CompleteVideoUploadSchema)
+      .mutation(({ input, ctx }) =>
+        completeVideoUpload({
+          videoId: input.videoId,
+          posterKey: input.posterKey,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    rename: protectedProcedure
+      .input(UpdateVideoTitleSchema)
+      .mutation(({ input, ctx }) =>
+        updateVideoTitle({
+          videoId: input.videoId,
+          title: input.title,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    replaceShareLink: protectedProcedure
+      .input(ReplaceVideoShareLinkSchema)
+      .mutation(({ input, ctx }) =>
+        replaceVideoShareLink({
+          videoId: input.videoId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    setAnnotationsOpen: protectedProcedure
+      .input(UpdateVideoAnnotationsOpenSchema)
+      .mutation(({ input, ctx }) =>
+        updateVideoAnnotationsOpen({
+          videoId: input.videoId,
+          open: input.open,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    delete: protectedProcedure
+      .input(DeleteVideoSchema)
+      .mutation(({ input, ctx }) =>
+        deleteVideo({ videoId: input.videoId, userId: ctx.session.user.id }),
+      ),
+    exportFeedback: protectedProcedure
+      .input(GetVideoFeedbackExportSchema)
+      .query(({ input, ctx }) =>
+        getVideoFeedbackExport({
+          videoId: input.videoId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+  }),
   feedback: router({
     list: protectedProcedure.input(ListFeedbackSchema).query(({ input, ctx }) =>
       listFeedback({
@@ -156,10 +257,10 @@ export const projectsRouter = router({
           userId: ctx.session.user.id,
         }),
       ),
-    listDistinctPageUrls: protectedProcedure
-      .input(ListDistinctPageUrlsSchema)
+    listSources: protectedProcedure
+      .input(ListSourcesSchema)
       .query(({ input, ctx }) =>
-        listDistinctPageUrls({
+        listSources({
           projectId: input.projectId,
           userId: ctx.session.user.id,
         }),
@@ -168,6 +269,31 @@ export const projectsRouter = router({
       .input(GetFeedbackDiagnosticsSchema)
       .query(({ input, ctx }) =>
         getFeedbackDiagnostics({
+          projectId: input.projectId,
+          feedbackId: input.feedbackId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    countDiagnostics: protectedProcedure
+      .input(CountFeedbackDiagnosticsSchema)
+      .query(({ input, ctx }) =>
+        countFeedbackDiagnostics({
+          feedbackId: input.feedbackId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    getRecordingPlayback: protectedProcedure
+      .input(GetRecordingPlaybackSchema)
+      .query(({ input, ctx }) =>
+        getRecordingPlayback({
+          feedbackId: input.feedbackId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    getMarkdown: protectedProcedure
+      .input(GetFeedbackMarkdownSchema)
+      .query(({ input, ctx }) =>
+        getFeedbackMarkdown({
           projectId: input.projectId,
           feedbackId: input.feedbackId,
           userId: ctx.session.user.id,
@@ -191,14 +317,36 @@ export const projectsRouter = router({
           userId: ctx.session.user.id,
         }),
       ),
+    move: protectedProcedure
+      .input(MoveFeedbackSchema)
+      .mutation(({ input, ctx }) =>
+        moveFeedback({
+          projectId: input.projectId,
+          feedbackId: input.feedbackId,
+          status: input.status,
+          beforeId: input.beforeId,
+          afterId: input.afterId,
+          userId: ctx.session.user.id,
+        }),
+      ),
     // The plural services drop the entity the router already carries, so the
     // key keeps only the `Many` that tells the two apart.
     updateManyStatus: protectedProcedure
       .input(UpdateFeedbacksStatusSchema)
       .mutation(({ input, ctx }) =>
         updateFeedbacksStatus({
+          projectId: input.projectId,
           feedbackIds: input.feedbackIds,
           status: input.status,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    restoreMany: protectedProcedure
+      .input(RestoreFeedbacksSchema)
+      .mutation(({ input, ctx }) =>
+        restoreFeedbacks({
+          projectId: input.projectId,
+          feedbackIds: input.feedbackIds,
           userId: ctx.session.user.id,
         }),
       ),
@@ -210,10 +358,27 @@ export const projectsRouter = router({
           userId: ctx.session.user.id,
         }),
       ),
+    deleteRecording: protectedProcedure
+      .input(DeleteFeedbackRecordingSchema)
+      .mutation(({ input, ctx }) =>
+        deleteFeedbackRecording({
+          feedbackId: input.feedbackId,
+          userId: ctx.session.user.id,
+        }),
+      ),
+    requestTranscript: protectedProcedure
+      .input(RequestFeedbackTranscriptSchema)
+      .mutation(({ input, ctx }) =>
+        requestFeedbackTranscript({
+          feedbackId: input.feedbackId,
+          userId: ctx.session.user.id,
+        }),
+      ),
     deleteMany: protectedProcedure
       .input(DeleteFeedbacksSchema)
       .mutation(({ input, ctx }) =>
         deleteFeedbacks({
+          projectId: input.projectId,
           feedbackIds: input.feedbackIds,
           userId: ctx.session.user.id,
         }),
