@@ -30,11 +30,11 @@ export const VideoSelectionSchema = z
       .nullish(),
   })
   .refine(({ startMs, endMs }) => endMs === null || endMs > startMs, {
-    message: "The out point must be later than the in point.",
+    error: "The out point must be later than the in point.",
     path: ["endMs"],
   })
   .refine(({ point, area }) => !(point && area), {
-    message: "Mark either a point or an area, not both.",
+    error: "Mark either a point or an area, not both.",
     path: ["area"],
   });
 

@@ -38,7 +38,7 @@ export const DiagnosticTrailSchema = z
   .refine(
     (trail) =>
       Buffer.byteLength(JSON.stringify(trail)) <= DIAGNOSTIC_TRAIL_MAX_BYTES,
-    { message: "The Diagnostic Trail exceeds its size limit." },
+    { error: "The Diagnostic Trail exceeds its size limit." },
   );
 
 export const CreateFeedbackSchema = z.object({

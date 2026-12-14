@@ -1,3 +1,4 @@
+import { findSignInOrganization } from "@/app/_domains/organization/_services/find-sign-in-organization";
 import { getUniqueOrganizationSlug } from "@/app/_domains/organization/_services/get-unique-organization-slug";
 import { assertSignUpAllowed } from "@/server/auth/config/signup-gate";
 import { prisma } from "@workspace/db";
@@ -31,8 +32,8 @@ export const databaseHooks: NonNullable<BetterAuthOptions["databaseHooks"]> = {
         });
 
         // An invited user joins an existing organization, so a personal one
-        // would only shadow it: session.create.before prefers the isDefault org
-        // and would drag them back into an empty workspace on every sign-in.
+        // would only shadow it: session.create.before falls back to the first
+        // org joined, which would drag them into an empty workspace.
         // Onboarding creates a project and requires the owner role, which an
         // invited member does not have, so it is skipped as well.
         if (invitation) {
@@ -77,31 +78,23 @@ export const databaseHooks: NonNullable<BetterAuthOptions["databaseHooks"]> = {
     create: {
       before: async (session) => {
         try {
-          // Invited users have no default organization of their own, so fall
-          // back to the one they were invited into.
-          const defaultOrg =
-            (await prisma.organization.findFirst({
-              where: {
-                members: { some: { userId: session.userId } },
-                isDefault: true,
-              },
-            })) ??
-            (await prisma.organization.findFirst({
-              where: { members: { some: { userId: session.userId } } },
-              orderBy: { createdAt: "asc" },
-            }));
+          // Upstream's helper also falls back to the first membership, which
+          // covers invited users without an organization of their own.
+          const organization = await findSignInOrganization({
+            userId: session.userId,
+          });
 
           // Return the modified session with activeOrganizationId set
           // This directly modifies the session before database persistence
           return {
             data: {
               ...session,
-              activeOrganizationId: defaultOrg?.id ?? null,
+              activeOrganizationId: organization?.id ?? null,
             },
           };
         } catch (error) {
           console.error(
-            "Error setting default organization for user session:",
+            "Error setting the active organization for user session:",
             error,
           );
 
