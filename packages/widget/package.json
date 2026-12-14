@@ -82,7 +82,7 @@
   "dependencies": {
     "@fasterfixes/core": "workspace:*",
     "@floating-ui/dom": "^1.7.4",
-    "@rrweb/record": "^2.2.2",
+    "@rrweb/record": "^2.4.0",
     "modern-screenshot": "^4.6.8"
   },
   "devDependencies": {
@@ -91,9 +91,9 @@
     "@workspace/typescript-config": "workspace:*",
     "eslint": "^10.16.0",
     "fake-indexeddb": "^6.2.8",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.10",
     "typescript": "^5.9.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
