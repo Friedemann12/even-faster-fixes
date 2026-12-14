@@ -41,9 +41,12 @@ export async function getRecordingEvents(
 
   let json: string;
   try {
-    // zlib stops inflating as soon as the output passes the bound.
+    // zlib stops inflating as soon as the output passes the bound. Each output
+    // chunk is a threadpool round trip: at the 16 KiB default a file near the
+    // bound takes ~4000 of them, which turns into seconds on a busy CPU.
     const inflated = await gunzipAsync(file, {
       maxOutputLength: RECORDING_MAX_DECOMPRESSED_BYTES,
+      chunkSize: 1024 * 1024,
     });
     json = inflated.toString("utf8");
   } catch (error) {
