@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { init } from "@fasterfixes/widget";
-import type { Labels, WidgetPosition } from "@fasterfixes/widget";
+import type {
+  CustomMetadata,
+  Labels,
+  WidgetPosition,
+} from "@fasterfixes/widget";
 import { isDevelopment } from "./environment.js";
 import { WidgetSlotContext, createWidgetSlot } from "./widget-slot.js";
 
@@ -41,6 +45,33 @@ type FeedbackProviderProps = {
   // Capture a Diagnostic Trail (console + network) with each feedback. Code-managed,
   // not a dashboard setting; set false to opt a site out of capture entirely.
   captureDiagnostics?: boolean;
+  /**
+   * Keeps a Recording of the last minute on the page for each Feedback.
+   * Defaults to `true`; set false and the recorder is never loaded for it.
+   * This turns off the automatic Recording only, not the narrated one.
+   */
+  captureRecording?: boolean;
+  /**
+   * Takes a Screenshot of the viewport with each Feedback. Defaults to `true`.
+   * At `false` no Screenshot is ever taken, which spares large pages the work
+   * of the capture: the Feedback keeps its Selection, Diagnostic Trail and
+   * Recording.
+   */
+  captureScreenshot?: boolean;
+  /**
+   * Offers Reviewers a narrated Recording: the page and their voice, recorded
+   * on purpose. Defaults to `true`; set false and the Widget never offers it.
+   */
+  narratedRecording?: boolean;
+  /**
+   * Key/value pairs sent with every Feedback, shown to your team and in
+   * mirrored Issues, never to Reviewers. Pass an object, or a synchronous
+   * function called at each submission so values such as a signed-in user ID
+   * stay current; an inline function is fine, it never re-initialises the
+   * Widget. Values are strings, numbers, booleans or `null`. At most 50 keys
+   * are kept, keys are truncated to 40 characters and values to 500.
+   */
+  customMetadata?: CustomMetadata | (() => CustomMetadata);
   children: React.ReactNode;
 };
 
@@ -70,6 +101,26 @@ function useShallowStable<T extends object>(value: T | undefined) {
   return stable;
 }
 
+// An inline function is a new reference on every render. The Widget gets one
+// stable delegate that calls the latest function, so it reads fresh values at
+// submit time without re-initialising; an object is compared like `labels`.
+function useStableCustomMetadata(
+  value: CustomMetadata | (() => CustomMetadata) | undefined,
+) {
+  const latest = useRef(value);
+  useEffect(() => {
+    latest.current = value;
+  });
+  const [delegate] = useState(() => () => {
+    const current = latest.current;
+    return typeof current === "function" ? current() : (current ?? {});
+  });
+  const stableObject = useShallowStable(
+    typeof value === "function" ? undefined : value,
+  );
+  return typeof value === "function" ? delegate : stableObject;
+}
+
 function useWarnOnce(shouldWarn: boolean, message: string) {
   // A ref, not module state, so Strict Mode's second effect run stays silent.
   const warned = useRef(false);
@@ -91,10 +142,15 @@ export function FeedbackProvider({
   classNames,
   labels,
   captureDiagnostics = true,
+  captureRecording = true,
+  captureScreenshot = true,
+  narratedRecording = true,
+  customMetadata,
   children,
 }: FeedbackProviderProps) {
   const [slot] = useState(createWidgetSlot);
   const stableLabels = useShallowStable(labels);
+  const stableCustomMetadata = useStableCustomMetadata(customMetadata);
 
   // Prefer projectId; fall back to the deprecated apiKey. The server resolves
   // either a `proj_` Project ID or a legacy `ff_` key from the same header.
@@ -112,6 +168,10 @@ export function FeedbackProvider({
       position,
       labels: stableLabels,
       captureDiagnostics,
+      captureRecording,
+      captureScreenshot,
+      narratedRecording,
+      customMetadata: stableCustomMetadata,
     });
     slot.set(widget);
     return () => {
@@ -127,6 +187,10 @@ export function FeedbackProvider({
     position,
     stableLabels,
     captureDiagnostics,
+    captureRecording,
+    captureScreenshot,
+    narratedRecording,
+    stableCustomMetadata,
   ]);
 
   return (

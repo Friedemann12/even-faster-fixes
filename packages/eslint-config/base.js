@@ -192,6 +192,10 @@ export const config = withBinarySeverity([
       // `mock.calls[0]!` on a value the test just arranged: if the invariant
       // breaks, the test fails, which is the check.
       "@typescript-eslint/no-non-null-assertion": "off",
+      // Fork: the newer typescript-eslint here reports the widening cast on a
+      // destructured default (`row = x as T | null`), and its fix breaks the
+      // `null` cases. Off rather than rewriting upstream's test files.
+      "@typescript-eslint/no-unnecessary-type-assertion": "off",
     },
   },
   // The exception surface: a rule may be switched off in a file, in writing.

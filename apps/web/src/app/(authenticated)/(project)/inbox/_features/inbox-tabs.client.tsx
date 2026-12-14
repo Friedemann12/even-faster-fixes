@@ -19,8 +19,16 @@ import {
   TabsTrigger,
 } from "@workspace/ui/components/tabs";
 import { AlertCircle, Archive, Inbox, SquareKanban } from "lucide-react";
-import { parseAsString, useQueryState } from "nuqs";
+import { parseAsString, parseAsStringLiteral, useQueryState } from "nuqs";
 import * as React from "react";
+import {
+  BOARD_SORTS,
+  DEFAULT_BOARD_SORT,
+} from "../_helpers/board-column-order";
+import {
+  parseBoardSource,
+  serializeBoardSource,
+} from "../_helpers/board-source";
 import { ArchiveTab } from "./archive/archive-tab.client";
 import { FeedbackDetailPanel } from "./feedback-panel/feedback-detail-panel.client";
 import { FeedbackFilters } from "./filters/feedback-filters.client";
@@ -38,10 +46,14 @@ export function InboxTabs() {
     "view",
     parseAsString.withDefault("board"),
   );
-  const [pageUrlFilter, setPageUrlFilter] = useQueryState("pageUrl");
+  const [sourceParam, setSourceParam] = useQueryState("source");
+  const source = React.useMemo(
+    () => parseBoardSource(sourceParam),
+    [sourceParam],
+  );
   const [sort, setSort] = useQueryState(
     "sort",
-    parseAsString.withDefault("newest"),
+    parseAsStringLiteral(BOARD_SORTS).withDefault(DEFAULT_BOARD_SORT),
   );
   const [selectedFeedbackId, setSelectedFeedbackId] =
     useQueryState("feedbackId");
@@ -73,8 +85,10 @@ export function InboxTabs() {
           {view === "board" && (
             <FeedbackFilters
               projectId={projectId}
-              selectedPageUrl={pageUrlFilter}
-              onPageUrlChange={setPageUrlFilter}
+              source={source}
+              onSourceChange={(next) =>
+                void setSourceParam(serializeBoardSource(next))
+              }
               sort={sort}
               onSortChange={setSort}
             />
@@ -131,7 +145,7 @@ export function InboxTabs() {
             Success: ({ data: feedback }) => (
               <KanbanBoard
                 feedback={feedback}
-                pageUrlFilter={pageUrlFilter}
+                source={source}
                 sort={sort}
                 onSelectFeedback={(id) => setSelectedFeedbackId(id)}
               />

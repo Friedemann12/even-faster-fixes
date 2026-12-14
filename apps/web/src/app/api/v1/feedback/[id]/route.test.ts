@@ -28,6 +28,11 @@ vi.mock("@workspace/db", async () => {
 
 vi.mock("@/server/storage", () => ({ s3Client: {} }));
 
+const deleteAssetDouble = vi.fn();
+vi.mock("@/server/storage/delete-asset", () => ({
+  deleteAsset: deleteAssetDouble,
+}));
+
 const { DELETE, PUT } = await import("./route");
 
 const ROUTE_URL = `https://app.test/api/v1/feedback/${FEEDBACK_ID}`;
@@ -59,7 +64,9 @@ beforeEach(() => {
     comment: NEW_COMMENT,
     updatedAt: UPDATED_AT,
   });
-  widgetApiPrisma.feedback.delete.mockResolvedValue(feedbackRow());
+  widgetApiPrisma.feedback.delete.mockResolvedValue(
+    feedbackRow({ audioSegments: [] }),
+  );
 });
 
 describe("PUT /api/v1/feedback/:id", () => {
@@ -181,6 +188,68 @@ describe("PUT /api/v1/feedback/:id", () => {
     expect(widgetApiPrisma.feedback.update).not.toHaveBeenCalled();
   });
 
+  it("refuses an empty comment for a Feedback about a Selection", async () => {
+    const response = await PUT(
+      editRequest(JSON.stringify({ comment: "" })),
+      routeParams,
+    );
+
+    expect(response.status).toBe(422);
+    expect(widgetApiPrisma.feedback.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty comment for a Feedback with an automatic Recording", async () => {
+    widgetApiPrisma.feedback.findFirst.mockResolvedValue(
+      feedbackRow({ recordingForm: "automatic" }),
+    );
+
+    const response = await PUT(
+      editRequest(JSON.stringify({ comment: "  " })),
+      routeParams,
+    );
+
+    expect(response.status).toBe(422);
+    expect(widgetApiPrisma.feedback.update).not.toHaveBeenCalled();
+  });
+
+  it("clears the note of a Feedback about a narrated Recording", async () => {
+    widgetApiPrisma.feedback.findFirst.mockResolvedValue(
+      feedbackRow({ recordingForm: "narrated" }),
+    );
+    widgetApiPrisma.feedback.update.mockResolvedValue({
+      id: FEEDBACK_ID,
+      comment: "",
+      updatedAt: UPDATED_AT,
+    });
+
+    const response = await PUT(
+      editRequest(JSON.stringify({ comment: "  " })),
+      routeParams,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      id: FEEDBACK_ID,
+      comment: "",
+      updatedAt: UPDATED_AT.toISOString(),
+    });
+    expect(widgetApiPrisma.feedback.update).toHaveBeenCalledWith({
+      where: { id: FEEDBACK_ID },
+      data: { comment: "" },
+    });
+  });
+
+  it("still refuses a missing comment for a Feedback about a narrated Recording", async () => {
+    widgetApiPrisma.feedback.findFirst.mockResolvedValue(
+      feedbackRow({ recordingForm: "narrated" }),
+    );
+
+    const response = await PUT(editRequest(JSON.stringify({})), routeParams);
+
+    expect(response.status).toBe(422);
+    expect(widgetApiPrisma.feedback.update).not.toHaveBeenCalled();
+  });
+
   it("edits the comment and answers with the updated feedback", async () => {
     const response = await PUT(editRequest(), routeParams);
 
@@ -190,6 +259,24 @@ describe("PUT /api/v1/feedback/:id", () => {
       comment: NEW_COMMENT,
       updatedAt: UPDATED_AT.toISOString(),
     });
+    expect(widgetApiPrisma.feedback.update).toHaveBeenCalledWith({
+      where: { id: FEEDBACK_ID },
+      data: { comment: NEW_COMMENT },
+    });
+  });
+
+  it("ignores Custom metadata sent alongside the comment", async () => {
+    const response = await PUT(
+      editRequest(
+        JSON.stringify({
+          comment: NEW_COMMENT,
+          customMetadata: { userId: "user_42" },
+        }),
+      ),
+      routeParams,
+    );
+
+    expect(response.status).toBe(200);
     expect(widgetApiPrisma.feedback.update).toHaveBeenCalledWith({
       where: { id: FEEDBACK_ID },
       data: { comment: NEW_COMMENT },
@@ -305,7 +392,60 @@ describe("DELETE /api/v1/feedback/:id", () => {
     expect(response.headers.get("content-type")).toBeNull();
     expect(widgetApiPrisma.feedback.delete).toHaveBeenCalledWith({
       where: { id: FEEDBACK_ID },
+      include: { audioSegments: { select: { assetId: true } } },
     });
+    expect(deleteAssetDouble).not.toHaveBeenCalled();
+  });
+
+  it("frees the screenshot and the Recording of the deleted feedback", async () => {
+    widgetApiPrisma.feedback.delete.mockResolvedValue(
+      feedbackRow({
+        screenshotId: "asset_1",
+        recordingId: "recording_1",
+        audioSegments: [],
+      }),
+    );
+
+    const response = await DELETE(deleteRequest(), routeParams);
+
+    expect(response.status).toBe(204);
+    expect(deleteAssetDouble).toHaveBeenCalledWith("asset_1");
+    expect(deleteAssetDouble).toHaveBeenCalledWith("recording_1");
+  });
+
+  it("frees the events and every audio segment of a narrated Recording", async () => {
+    widgetApiPrisma.feedback.delete.mockResolvedValue(
+      feedbackRow({
+        comment: "",
+        recordingId: "events_1",
+        audioSegments: [{ assetId: "audio_1" }, { assetId: "audio_2" }],
+      }),
+    );
+
+    const response = await DELETE(deleteRequest(), routeParams);
+
+    expect(response.status).toBe(204);
+    expect(deleteAssetDouble.mock.calls).toEqual([
+      ["events_1"],
+      ["audio_1"],
+      ["audio_2"],
+    ]);
+  });
+
+  it("frees the events and the joined audio of a narrated Recording", async () => {
+    widgetApiPrisma.feedback.delete.mockResolvedValue(
+      feedbackRow({
+        comment: "",
+        recordingId: "events_1",
+        audioSegments: [],
+        joinedAudioId: "joined_1",
+      }),
+    );
+
+    const response = await DELETE(deleteRequest(), routeParams);
+
+    expect(response.status).toBe(204);
+    expect(deleteAssetDouble.mock.calls).toEqual([["events_1"], ["joined_1"]]);
   });
 
   // Any active Reviewer of the Project may delete any of its Feedback: the

@@ -13,7 +13,10 @@ export async function deleteFeedback(
 ) {
   const feedback = await db.feedback.findUnique({
     where: { id: feedbackId },
-    include: { project: { select: { organizationId: true } } },
+    include: {
+      project: { select: { organizationId: true } },
+      audioSegments: { select: { assetId: true } },
+    },
   });
 
   if (!feedback) {
@@ -36,8 +39,14 @@ export async function deleteFeedback(
     throw new ForbiddenError("Access denied.");
   }
 
-  if (feedback.screenshotId) {
-    await deleteAsset(feedback.screenshotId);
+  const assetIds = [
+    feedback.screenshotId,
+    feedback.recordingId,
+    ...feedback.audioSegments.map((segment) => segment.assetId),
+    feedback.joinedAudioId,
+  ];
+  for (const assetId of assetIds) {
+    if (assetId) await deleteAsset(assetId);
   }
 
   await db.feedback.delete({ where: { id: feedbackId } });

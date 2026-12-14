@@ -91,6 +91,8 @@ describe("GET /api/v1/widget/config", () => {
     await expect(response.json()).resolves.toEqual({
       enabled: true,
       branding: false,
+      narratedRecordingOffered: true,
+      narratedRecordingMaxDurationSeconds: 300,
     });
     expect(widgetApiPrisma.reviewer.findFirst).not.toHaveBeenCalled();
   });
@@ -106,6 +108,8 @@ describe("GET /api/v1/widget/config", () => {
     await expect(response.json()).resolves.toEqual({
       enabled: false,
       branding: false,
+      narratedRecordingOffered: true,
+      narratedRecordingMaxDurationSeconds: 300,
     });
   });
 
@@ -129,8 +133,50 @@ describe("GET /api/v1/widget/config", () => {
     await expect(response.json()).resolves.toEqual({
       enabled: true,
       branding: false,
+      narratedRecordingOffered: true,
+      narratedRecordingMaxDurationSeconds: 300,
     });
     expect(widgetApiPrisma.subscription.findFirst).not.toHaveBeenCalled();
+  });
+
+  describe("narrated Recording", () => {
+    // The narrated Recording count queries the Feedbacks with a narrated
+    // Recording; the Feedback capacity counts every Feedback.
+    function countFeedbacks({
+      narrated,
+      all,
+    }: {
+      narrated: number;
+      all: number;
+    }) {
+      widgetApiPrisma.feedback.count.mockImplementation(
+        ({ where }: { where: { recordingForm?: string } }) =>
+          Promise.resolve(where.recordingForm === "narrated" ? narrated : all),
+      );
+    }
+
+    async function readNarratedFields() {
+      const response = await GET(configRequest());
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        narratedRecordingOffered: boolean;
+        narratedRecordingMaxDurationSeconds: number;
+      };
+      return {
+        offered: body.narratedRecordingOffered,
+        maxDurationSeconds: body.narratedRecordingMaxDurationSeconds,
+      };
+    }
+
+    it("offers it with five minutes off the cloud, whatever the count", async () => {
+      vi.stubEnv("NEXT_PUBLIC_IS_CLOUD", "false");
+      countFeedbacks({ narrated: 50, all: 500 });
+
+      await expect(readNarratedFields()).resolves.toEqual({
+        offered: true,
+        maxDurationSeconds: 300,
+      });
+    });
   });
 
   it("accepts a localhost origin so the widget can be tested before deploy", async () => {

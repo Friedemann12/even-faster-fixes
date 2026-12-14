@@ -1,6 +1,6 @@
 {
   "name": "@fasterfixes/widget",
-  "version": "1.2.0",
+  "version": "1.6.1",
   "description": "The FasterFixes feedback widget for any website, with no framework required. Reviewers annotate elements and submit visual feedback.",
   "type": "module",
   "license": "MIT",
@@ -26,7 +26,8 @@
     "qa"
   ],
   "sideEffects": [
-    "./dist/widget.iife.js"
+    "./dist/widget.iife.js",
+    "./dist/recorder.iife.js"
   ],
   "engines": {
     "node": ">=18"
@@ -81,12 +82,15 @@
   "dependencies": {
     "@fasterfixes/core": "workspace:*",
     "@floating-ui/dom": "^1.7.4",
+    "@rrweb/record": "^2.2.2",
     "modern-screenshot": "^4.6.8"
   },
   "devDependencies": {
+    "@rrweb/types": "^2.2.2",
     "@workspace/eslint-config": "workspace:*",
     "@workspace/typescript-config": "workspace:*",
     "eslint": "^10.13.0",
+    "fake-indexeddb": "^6.2.8",
     "tsdown": "^0.23.7",
     "typescript": "^5.9.3",
     "vite": "^8.3.8",

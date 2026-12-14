@@ -128,6 +128,7 @@ describe("the schema rules wiring", () => {
     expect(options.allowImportPatterns).toEqual([
       "^@/app/_domains/feedback$",
       "/_domains/project/_helpers/normalize-domain$",
+      "/_domains/webhooks/_helpers/(webhook-event-type|webhook-limits)$",
       "^@/app/_domains/subscription$",
     ]);
   });
@@ -170,6 +171,14 @@ describe("the schema rules wiring", () => {
       [
         "src/app/_domains/project/_services/domain.schema.ts",
         "../_helpers/normalize-domain",
+      ],
+      [
+        "src/app/_domains/webhooks/_services/create-webhook-endpoint.schema.ts",
+        "../_helpers/webhook-event-type",
+      ],
+      [
+        "src/app/_domains/webhooks/_services/create-webhook-endpoint.schema.ts",
+        "../_helpers/webhook-limits",
       ],
       [
         "src/app/admin/users/_services/create-subscription.schema.ts",
@@ -239,7 +248,7 @@ describe("every convention rule is on", () => {
   // Every option the config passes is one a rule reads, and every ignore
   // pattern matches a file that exists: a dead pattern reads as a live
   // exemption to the next person to touch the list.
-  it("passes no-raw-tailwind-colors its allowlist and the four illustration exemptions", () => {
+  it("passes no-raw-tailwind-colors its allowlist and the nine illustration exemptions", () => {
     const entry = onlyEntryFor("local/no-raw-tailwind-colors");
     const [severity, options] = entry.rules["local/no-raw-tailwind-colors"];
 
@@ -249,7 +258,7 @@ describe("every convention rule is on", () => {
       "ignorePathPatterns",
     ]);
     expect(options.allowPatterns).toHaveLength(1);
-    expect(options.ignorePathPatterns).toHaveLength(4);
+    expect(options.ignorePathPatterns).toHaveLength(9);
   });
 
   // One pattern rather than a list of loose ones: it names the whole basename
@@ -536,6 +545,7 @@ describe("the server folder import lock", () => {
     expect(entry.ignores).toEqual([
       "**/src/server/trpc/routers/_app.ts",
       "**/src/server/auth/config/database-hooks.ts",
+      "**/src/server/auth/plugins/organization.tsx",
       "**/src/server/trpc/domain-error-mapping.test.ts",
     ]);
     expect(entry.rules["no-restricted-imports"][0]).toBe("error");
@@ -597,10 +607,11 @@ describe("the server folder import lock", () => {
     ).toHaveLength(1);
   });
 
-  it("lets the three exempted files reach the app tree by deep path", async () => {
+  it("lets the four exempted files reach the app tree by deep path", async () => {
     for (const file of [
       "src/server/trpc/routers/_app.ts",
       "src/server/auth/config/database-hooks.ts",
+      "src/server/auth/plugins/organization.tsx",
       "src/server/trpc/domain-error-mapping.test.ts",
     ]) {
       expect([file, await restrictedImportsFor(file, DEEP)]).toEqual([
@@ -706,6 +717,7 @@ describe("the layer import table", () => {
       "`TRPCError` is transport, not domain",
       "database access lives in a services folder or the server folder",
       "the database package has public entry points",
+      "the replayer runs in the player document only",
     ]);
   });
 
@@ -842,6 +854,27 @@ describe("the layer import table", () => {
           await layerMessagesFor(SERVICE_FILE, importing(specifier)),
         ]).toEqual([specifier, []]);
       }
+    });
+  });
+
+  describe("the replayer runs in the player document only", () => {
+    it("rejects the replayer in a page of the app", async () => {
+      const messages = await layerMessagesFor(
+        "src/app/(authenticated)/(project)/inbox/_features/player.client.tsx",
+        importing("@rrweb/replay"),
+      );
+
+      expect(messages.map((message) => message.severity)).toEqual([2]);
+      expect(messages[0].message).toContain("player document");
+    });
+
+    it("accepts it in the player document's script", async () => {
+      expect(
+        await layerMessagesFor(
+          "src/app/recording-player/_features/play-recording.ts",
+          importing("@rrweb/replay"),
+        ),
+      ).toEqual([]);
     });
   });
 
@@ -1167,6 +1200,11 @@ describe("no-raw-tailwind-colors", () => {
     "src/app/(public)/(home)/_features/how-it-works/flow-animations.tsx",
     "src/app/(public)/(home)/_features/before-after-section.tsx",
     "src/app/(public)/(home)/_features/problem/problem-chat-animation.client.tsx",
+    "src/app/(public)/(home)/_features/context/context-illustrations.tsx",
+    "src/app/(public)/features/website-annotation/_components/illustrations/report-anatomy-illustration.tsx",
+    "src/app/(public)/features/actionable-bug-reports/_components/illustrations/issue-and-slack-illustration.tsx",
+    "src/app/(public)/features/narrated-recording/_components/illustrations/narrated-hero-animation.tsx",
+    "src/app/(public)/features/_components/typed-never-captured-animation.tsx",
   ];
 
   // Two classes the hue-to-token table reports, so an empty result proves the
@@ -1186,7 +1224,7 @@ describe("no-raw-tailwind-colors", () => {
     );
   }
 
-  it("ignores the four home page illustration files", async () => {
+  it("ignores the home page and feature page illustration files", async () => {
     for (const file of ILLUSTRATION_FILES) {
       expect([file, await rawColorWarningsFor(file)]).toEqual([file, []]);
     }

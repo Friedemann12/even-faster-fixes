@@ -3,13 +3,19 @@ import type {
   DiagnosticsRecorder,
   FeedbackClient,
   FeedbackItem,
+  SelectionGeometry,
   WidgetPosition,
 } from "@fasterfixes/core";
 
 import { createAnnotationMode } from "./annotation.js";
+import { resolveAreaContainer } from "./area-container.js";
+import { createAreaFrame } from "./area-frame.js";
 import { createCommentPopover } from "./comment-popover.js";
 import { createFeedbackList } from "./feedback-list.js";
+import type { NarratedRecordingOffer } from "./narrated-eligibility.js";
+import { createNarratedFlow } from "./narrated-flow.js";
 import { buildFeedbackPayload } from "./feedback-payload.js";
+import { WIDGET_ATTRIBUTE } from "./capture-attributes.js";
 import { guardHost } from "./host-guard.js";
 import type { Widget } from "./instance.js";
 import {
@@ -21,10 +27,21 @@ import {
 import type { ResolvedDisplayOptions } from "./options.js";
 import type { PinPoint } from "./pin-placement.js";
 import { createPinPopover } from "./pin-popover.js";
-import { createPinLayer, resolveTarget } from "./pins.js";
+import { anchorBeside, anchorBelow } from "./popover-shell.js";
+import { createPinLayer, hasSelection, resolveTarget } from "./pins.js";
+import type {
+  LoadRecorder,
+  PageRecording,
+  RecordingFile,
+} from "./recorder/contract.js";
+import { uploadRecording } from "./recording-upload.js";
 import { getPositionStyle } from "./position.js";
 import { captureViewportScreenshot } from "./screenshot.js";
 import { settleScreenshot } from "./screenshot-fallback.js";
+import {
+  measureAreaGeometry,
+  measureSelectionGeometry,
+} from "./selection-geometry.js";
 import { createWidgetState } from "./state.js";
 import { accentRule, WIDGET_CSS } from "./styles.js";
 import { createToolbar } from "./toolbar.js";
@@ -35,10 +52,20 @@ type MountInput = {
   reviewerToken: string;
   /** Whether the Project's config asks for the product link in the list. */
   branding: boolean;
+  /**
+   * Fetches the recorder file: at mount for the automatic Recording, else on
+   * "Start recording". Without it there is no Recording.
+   */
+  loadRecorder: LoadRecorder | undefined;
+  /** Where a narrated Recording can be made; `null` leaves the control out. */
+  narratedRecording: NarratedRecordingOffer | null;
+  /** Whether a narrated Recording already made is resumed or offered here. */
+  narratedTakesPart: boolean;
 };
 
 // `selected` covers the comment popover in every state: typing, submitting, error.
-type WidgetMode = "idle" | "annotating" | "selected";
+// `narrated` hands the Widget to the narrated flow, which keeps its own steps.
+type WidgetMode = "idle" | "annotating" | "selected" | "narrated";
 
 const sessionStore = () => window.sessionStorage;
 
@@ -46,10 +73,12 @@ const sessionStore = () => window.sessionStorage;
 const PENDING_ACTIVATE_DELAY_MS = 100;
 const PENDING_SCROLL_DELAY_MS = 200;
 
-// Resolved and closed Feedback stay in the list but get no pin.
+// Resolved and closed Feedback stay in the list but get no pin, nor does a
+// Feedback without a Selection.
 function isOpenOnPage(item: FeedbackItem, url: string) {
   return (
     item.pageUrl === url &&
+    hasSelection(item) &&
     item.status !== "resolved" &&
     item.status !== "closed"
   );
@@ -79,9 +108,12 @@ export function mountWidget({
   client,
   reviewerToken,
   branding,
+  loadRecorder,
+  narratedRecording,
+  narratedTakesPart,
 }: MountInput): Widget {
   const host = document.createElement("div");
-  host.setAttribute("data-ff-widget", "");
+  host.setAttribute(WIDGET_ATTRIBUTE, "");
 
   const shadow = host.attachShadow({ mode: "open" });
   const sheet = new CSSStyleSheet();
@@ -97,32 +129,67 @@ export function mountWidget({
     recorder = createDiagnosticsRecorder({ apiOrigin: options.apiOrigin });
     recorder.start();
   }
+  // A return through the back/forward cache starts a new page session, as the
+  // Recording's buffer does on its own.
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) recorder?.reset();
+  };
+  window.addEventListener("pageshow", onPageShow);
+
+  // The recorder file may still be on its way; it starts when it arrives.
+  let recording: PageRecording | null = null;
+  if (options.captureRecording) {
+    void loadRecorder?.().then((module) => {
+      if (module && !destroyed) recording = module.startRecording();
+    });
+  }
 
   let mode: WidgetMode = "idle";
   let selection: {
+    /** The clicked element, or the container of an area. */
     element: Element;
-    click: PinPoint;
-    screenshot: Promise<Blob | null>;
+    pinPoint: PinPoint;
+    geometry: SelectionGeometry;
+    /** Null when the site turned Screenshots off. */
+    screenshot: Promise<Blob | null> | null;
+    recording: Promise<RecordingFile | null> | null;
   } | null = null;
 
   function setMode(next: WidgetMode) {
+    // Read before the card or pill hides, which drops the focus to the page.
+    const returnFocus = next !== "narrated" && narrated.hasFocus();
     mode = next;
+    if (next !== "narrated") narrated.leave();
     // Annotating and commenting take over the page; a pin popover would sit in the way.
     if (next !== "idle") closePinPopover();
-    toolbar.setActive(next !== "idle");
-    if (next === "idle") setListOpen(false);
+    // The card stands beside the collapsed button, in the list's place.
+    toolbar.setActive(next === "annotating" || next === "selected");
+    if (next === "idle" || next === "narrated") setListOpen(false);
     if (next === "annotating") annotation.start();
     else annotation.stop();
     if (next !== "selected") {
       selection = null;
       popover.close();
+      areaFrame.hide();
+      recording?.resume();
     }
+    // Keyboard users land back on the toolbar, never on the page's top.
+    if (returnFocus) toolbar.focus();
   }
 
   const overlay = document.createElement("div");
   overlay.className = "overlay";
   overlay.setAttribute("part", "overlay");
   overlay.hidden = true;
+
+  const areaFrame = createAreaFrame(document, shadow);
+
+  const hint = document.createElement("div");
+  hint.className = "hint";
+  hint.setAttribute("part", "hint");
+  hint.setAttribute("aria-hidden", "true");
+  hint.textContent = options.labels.annotationHint;
+  hint.hidden = true;
 
   const highlight = document.createElement("div");
   highlight.className = "highlight";
@@ -134,6 +201,7 @@ export function mountWidget({
     shadow,
     options.labels,
     highlight,
+    createAreaFrame(document, shadow, "area pin-area"),
     (item, pin) => {
       if (pinPopover.itemId === item.id) {
         pinPopover.dismiss();
@@ -155,7 +223,11 @@ export function mountWidget({
       isOpenOnPage(item, window.location.href),
     );
     pinLayer.render(pinned);
-    pinPopover.sync(pinned);
+    // A narrated Recording's Feedback has no pin: its popover opens from the list.
+    pinPopover.sync([
+      ...pinned,
+      ...next.filter((item) => item.narratedRecording),
+    ]);
     list.render(next);
     state.set({ feedbackItems: next });
   }
@@ -179,16 +251,38 @@ export function mountWidget({
       );
       void loadFeedback();
     },
-    onClose: () => pinLayer.setActive(null),
+    onClose() {
+      popoverOnList = false;
+      pinLayer.setActive(null);
+    },
   });
+  let popoverOnList = false;
 
   function openPinPopover(item: FeedbackItem, pin: HTMLElement) {
-    pinPopover.open(item, pin);
+    pinPopover.open(item, {
+      follow: (floating) => anchorBelow(pin, floating),
+      returnFocus: () => pin.focus(),
+    });
+    popoverOnList = false;
     pinLayer.setActive(item);
+  }
+
+  // Beside the list, on the side away from the screen edge the list slides from.
+  function openListPopover(item: FeedbackItem) {
+    const side = options.position.includes("right") ? "left" : "right";
+    pinPopover.open(item, {
+      follow: (floating) => anchorBeside(list.element, floating, side),
+      returnFocus: () => {
+        if (list.isOpen) list.focusRow(item.id);
+      },
+    });
+    popoverOnList = true;
+    pinLayer.setActive(null);
   }
 
   function closePinPopover() {
     pinPopover.close();
+    popoverOnList = false;
     pinLayer.setActive(null);
   }
 
@@ -262,30 +356,103 @@ export function mountWidget({
     }
   }
 
-  const annotation = createAnnotationMode(document, overlay, {
-    onSelect(element, click) {
-      setMode("selected");
-      // Started before the popover opens; the host is excluded from the capture either way.
-      selection = { element, click, screenshot: captureViewportScreenshot() };
-      popover.open(element);
+  function attachRecording(feedbackId: string, file: RecordingFile) {
+    const { attachRecording } = client;
+    if (!attachRecording) return;
+    void uploadRecording(() =>
+      attachRecording.call(
+        client,
+        feedbackId,
+        file.file,
+        { durationMs: file.durationMs, formatVersion: file.formatVersion },
+        reviewerToken,
+      ),
+    );
+  }
+
+  // Geometry, Recording and Screenshot are all read in the tick of the Selection.
+  function select(
+    element: Element,
+    pinPoint: PinPoint,
+    geometry: SelectionGeometry,
+    reference: Element,
+  ) {
+    // Taken first, so it ends at the Selection, before the Widget reacts to it.
+    // Recording stays suspended until the comment form closes.
+    const pendingRecording = client.attachRecording
+      ? (recording?.take() ?? null)
+      : null;
+    setMode("selected");
+    // Started before the popover opens; the host is excluded from the capture either way.
+    selection = {
+      element,
+      pinPoint,
+      geometry,
+      screenshot: options.captureScreenshot
+        ? captureViewportScreenshot()
+        : null,
+      recording: pendingRecording,
+    };
+    popover.open(reference);
+    // Compression settles while the Reviewer types; a later Selection owns the form.
+    void pendingRecording?.then((file) => {
+      if (file && selection?.recording === pendingRecording) {
+        popover.showRecordingIncluded(file.durationMs);
+      }
+    });
+  }
+
+  const annotation = createAnnotationMode(
+    document,
+    { overlay, areaFrame, hint },
+    {
+      onSelect(element, click) {
+        select(
+          element,
+          click,
+          measureSelectionGeometry(element, click),
+          element,
+        );
+      },
+      onSelectArea(area) {
+        const container = resolveAreaContainer(document, area);
+        const geometry = measureAreaGeometry(area);
+        select(
+          container,
+          { x: area.left, y: area.top },
+          geometry,
+          areaFrame.element,
+        );
+        areaFrame.follow(container, area);
+      },
+      onCancel() {
+        // Escape from inside the Feedback popover closes the popover only.
+        if (!pinPopover.hasFocus) setMode("idle");
+      },
     },
-    onCancel: () => setMode("idle"),
-  });
+  );
 
   const popover = createCommentPopover(document, shadow, options.labels, {
     async onSubmit(comment) {
       if (!selection) return;
       const { screenshot } = selection;
+      const payload = buildFeedbackPayload({
+        comment,
+        element: selection.element,
+        pinPoint: selection.pinPoint,
+        selection: selection.geometry,
+        diagnosticTrail: recorder?.snapshot(),
+        customMetadata: options.customMetadata,
+      });
+      // Compressed while the Reviewer typed, so this is settled in practice.
+      const recordingFile = await selection.recording;
       const created = await client.createFeedback(
-        buildFeedbackPayload({
-          comment,
-          element: selection.element,
-          click: selection.click,
-          diagnosticTrail: recorder?.snapshot(),
-        }),
+        recordingFile ? { ...payload, recordingFollows: true } : payload,
         reviewerToken,
       );
-      void attachScreenshot(created.id, screenshot);
+      // Without a capture, the fallback must not run either: it would take one.
+      if (screenshot) void attachScreenshot(created.id, screenshot);
+      if (recordingFile) attachRecording(created.id, recordingFile);
       if (destroyed) return;
       setFeedbackItems([...state.current.feedbackItems, created]);
       void loadFeedback();
@@ -300,6 +467,16 @@ export function mountWidget({
     { labels: options.labels, position: options.position, branding },
     {
       onSelect(item) {
+        // No pin to reach on its page: the popover opens from the list, wherever it started.
+        if (item.narratedRecording) {
+          if (pinPopover.itemId === item.id) {
+            pinPopover.dismiss();
+            return;
+          }
+          if (mode === "selected") setMode("annotating");
+          openListPopover(item);
+          return;
+        }
         if (item.pageUrl !== window.location.href) {
           if (!isNavigableUrl(item.pageUrl)) return;
           storePendingFeedback(sessionStore, item.id);
@@ -314,23 +491,56 @@ export function mountWidget({
   );
 
   function setListOpen(open: boolean) {
+    if (!open && popoverOnList) closePinPopover();
     list.setOpen(open);
     toolbar.setListShown(open);
   }
+
+  const narrated = createNarratedFlow({
+    document,
+    shadow,
+    options,
+    client,
+    reviewerToken,
+    loadRecorder,
+    offer: narratedRecording,
+    takesPart: narratedTakesPart,
+    host: {
+      enter: () => setMode("narrated"),
+      exit: setMode,
+      setToolbarHidden(hidden) {
+        toolbar.element.hidden = hidden;
+      },
+      pageRecording: () => recording,
+      diagnostics: () => recorder,
+      onSent(sent, screenshot) {
+        if (screenshot) void attachScreenshot(sent.id, screenshot);
+        // A retry answered with the Feedback already created must not list it twice.
+        setFeedbackItems([
+          ...state.current.feedbackItems.filter(({ id }) => id !== sent.id),
+          sent,
+        ]);
+        void loadFeedback();
+      },
+    },
+  });
 
   const toolbar = createToolbar(document, options, {
     onStart: () => setMode("annotating"),
     onExit: () => setMode("idle"),
     onTogglePins: togglePins,
     onToggleList: () => setListOpen(!list.isOpen),
+    ...(narrated.open && { onNarrate: narrated.open }),
   });
   toolbar.setListShown(false);
 
   const stack = document.createElement("div");
   stack.className = "stack";
   applyStackLayout(stack, options.position);
-  stack.append(toolbar.element, list.element);
-  shadow.append(overlay, stack);
+  // First, so it sits nearest the screen edge in the toolbar's place.
+  stack.append(...narrated.pill, toolbar.element, list.element);
+  if (narrated.card) stack.append(narrated.card);
+  shadow.append(overlay, hint, stack);
 
   // A client-side route change shows the new page's pins and drops the active item.
   const stopWatchingLocation = watchLocation(() => {
@@ -341,6 +551,7 @@ export function mountWidget({
   let destroyed = false;
   document.body.appendChild(host);
   void loadFeedback();
+  narrated.offerHeld();
 
   function togglePins() {
     const showPins = !state.current.showPins;
@@ -390,10 +601,13 @@ export function mountWidget({
       // Dropped first: the teardown below is not a state change to report.
       state.clear();
       state.set({ isVisible: false });
+      narrated.destroy();
       setMode("idle");
       closePinPopover();
       list.close();
       recorder?.stop();
+      recording?.stop();
+      window.removeEventListener("pageshow", onPageShow);
       recorder = null;
       stopWatchingLocation();
       pendingTimers.forEach(clearTimeout);

@@ -85,6 +85,11 @@ function submitRequest(body: BodyInit, overrides = {}) {
   return widgetRequest(ROUTE_URL, { method: "POST", body, ...overrides });
 }
 
+/** A console entry whose message brings the Trail to roughly `bytes`. */
+function heavyConsoleEntry(bytes: number) {
+  return { level: "log", message: "x".repeat(bytes), timestamp: 1 };
+}
+
 beforeEach(() => {
   resetWidgetApiDoubles();
   vi.stubEnv("STORAGE_BUCKET_NAME", STORAGE_BUCKET);
@@ -204,6 +209,35 @@ describe("POST /api/v1/feedback", () => {
     expect(widgetApiPrisma.feedback.create).not.toHaveBeenCalled();
   });
 
+  it("still refuses an empty comment", async () => {
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({ data: { ...validFeedbackPayload, comment: "  " } }),
+      ),
+    );
+
+    expect(response.status).toBe(422);
+    expect(widgetApiPrisma.feedback.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a page Feedback submitted without a page URL", async () => {
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({ data: { comment: validFeedbackPayload.comment } }),
+      ),
+    );
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({
+      error: "Validation failed",
+      details: {
+        formErrors: [],
+        fieldErrors: { pageUrl: [expect.any(String)] },
+      },
+    });
+    expect(widgetApiPrisma.feedback.create).not.toHaveBeenCalled();
+  });
+
   it("rejects a screenshot whose type is not an allowed image", async () => {
     const response = await POST(
       submitRequest(
@@ -263,6 +297,247 @@ describe("POST /api/v1/feedback", () => {
     );
   });
 
+  it("stores Custom metadata and leaves it out of the answer", async () => {
+    widgetApiPrisma.feedback.create.mockResolvedValue({
+      ...createdFeedbackRow,
+      customMetadata: { userId: "user_42", plan: "pro" },
+    });
+
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({
+          data: {
+            ...validFeedbackPayload,
+            customMetadata: { userId: "user_42", plan: "pro" },
+          },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(201);
+    await expect(response.json()).resolves.not.toHaveProperty("customMetadata");
+    expect(widgetApiPrisma.feedback.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          customMetadata: { userId: "user_42", plan: "pro" },
+        }),
+      }),
+    );
+  });
+
+  // An outdated widget or a hand-written client cannot be forced to respect the
+  // limits, so its Feedback is stored normalised rather than lost.
+  it("stores over-limit Custom metadata normalised", async () => {
+    const keys = Array.from({ length: 55 }, (_, i) => [`key${i}`, i]);
+
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({
+          data: {
+            ...validFeedbackPayload,
+            customMetadata: {
+              note: "x".repeat(600),
+              nested: { a: 1 },
+              ...Object.fromEntries(keys),
+            },
+          },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(201);
+    expect(widgetApiPrisma.feedback.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          customMetadata: {
+            note: "x".repeat(500),
+            ...Object.fromEntries(keys.slice(0, 49)),
+          },
+        }),
+      }),
+    );
+  });
+
+  it("stores no Custom metadata when no pair survives", async () => {
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({
+          data: { ...validFeedbackPayload, customMetadata: { nested: [1] } },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(201);
+    expect(widgetApiPrisma.feedback.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ customMetadata: undefined }),
+      }),
+    );
+  });
+
+  it.each([
+    ["a string", "user_42"],
+    ["a number", 42],
+    ["an array", [["userId", "user_42"]]],
+  ])("rejects Custom metadata that is %s", async (_, customMetadata) => {
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({
+          data: { ...validFeedbackPayload, customMetadata },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({
+      error: "Validation failed",
+      details: {
+        formErrors: [],
+        fieldErrors: { customMetadata: [expect.any(String)] },
+      },
+    });
+    expect(widgetApiPrisma.feedback.create).not.toHaveBeenCalled();
+  });
+
+  describe("Diagnostic Trail", () => {
+    function submitWithTrail(diagnosticTrail: unknown) {
+      return POST(
+        submitRequest(
+          feedbackFormData({
+            data: { ...validFeedbackPayload, diagnosticTrail },
+          }),
+        ),
+      );
+    }
+
+    function storedTrail() {
+      const [args] = widgetApiPrisma.feedback.create.mock.calls[0] as [
+        { data: { diagnosticTrail: unknown } },
+      ];
+      return args.data.diagnosticTrail;
+    }
+
+    it("still accepts the Trail of a Widget already installed", async () => {
+      const trail = {
+        console: [{ level: "error", message: "Boom", timestamp: 1 }],
+        network: [
+          {
+            method: "GET",
+            url: "https://client.test/api",
+            status: 500,
+            duration: 12,
+            timestamp: 2,
+          },
+        ],
+      };
+
+      const response = await submitWithTrail(trail);
+
+      expect(response.status).toBe(201);
+      expect(storedTrail()).toEqual(trail);
+    });
+
+    it("stores a console count and the entries left out per stream", async () => {
+      const trail = {
+        console: [{ level: "warn", message: "Retry", timestamp: 1, count: 7 }],
+        network: [],
+        leftOut: { console: 12, network: 3 },
+      };
+
+      const response = await submitWithTrail(trail);
+
+      expect(response.status).toBe(201);
+      expect(storedTrail()).toEqual(trail);
+    });
+
+    it("accepts more than 200 entries per stream under the byte cap", async () => {
+      const entries = Array.from({ length: 1_000 }, (_, index) => ({
+        level: "log",
+        message: `Tick ${index}`,
+        timestamp: index,
+      }));
+
+      const response = await submitWithTrail({ console: entries, network: [] });
+
+      expect(response.status).toBe(201);
+    });
+
+    it("refuses a Trail above the byte cap", async () => {
+      const response = await submitWithTrail({
+        console: [heavyConsoleEntry(800 * 1024)],
+        network: [],
+      });
+
+      expect(response.status).toBe(422);
+      await expect(response.json()).resolves.toMatchObject({
+        details: { fieldErrors: { diagnosticTrail: [expect.any(String)] } },
+      });
+      expect(widgetApiPrisma.feedback.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a count below one", { count: 0 }],
+      ["a count that is not whole", { count: 1.5 }],
+    ])("refuses a console entry with %s", async (_case, override) => {
+      const response = await submitWithTrail({
+        console: [{ level: "log", message: "Hi", timestamp: 1, ...override }],
+        network: [],
+      });
+
+      expect(response.status).toBe(422);
+    });
+
+    it("refuses a negative left-out count", async () => {
+      const response = await submitWithTrail({
+        console: [],
+        network: [],
+        leftOut: { console: -1, network: 0 },
+      });
+
+      expect(response.status).toBe(422);
+    });
+  });
+
+  it("accepts a submit whose widget declares a Recording follows", async () => {
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({
+          data: { ...validFeedbackPayload, recordingFollows: true },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(201);
+  });
+
+  it("accepts a submit whose widget declares no Recording", async () => {
+    const response = await POST(
+      submitRequest(
+        feedbackFormData({
+          data: { ...validFeedbackPayload, recordingFollows: false },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(201);
+  });
+
+  it("stores nothing of the Recording declaration on the feedback", async () => {
+    await POST(
+      submitRequest(
+        feedbackFormData({
+          data: { ...validFeedbackPayload, recordingFollows: true },
+        }),
+      ),
+    );
+
+    expect(widgetApiPrisma.feedback.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.not.objectContaining({ recordingFollows: true }),
+      }),
+    );
+  });
+
   it("stores an allowed screenshot and answers with its signed url", async () => {
     widgetApiPrisma.feedback.create.mockResolvedValue(listedFeedbackRow);
 
@@ -285,7 +560,7 @@ describe("POST /api/v1/feedback", () => {
       expect.objectContaining({
         filename: "screenshot.png",
         mimeType: "image/png",
-        size: 8,
+        size: 8n,
       }),
     );
     expect(widgetApiPrisma.feedback.create).toHaveBeenCalledWith(
@@ -403,6 +678,7 @@ describe("GET /api/v1/feedback", () => {
           metadata: null,
           reviewer: { id: REVIEWER_ID, name: REVIEWER_NAME },
           createdAt: CREATED_AT.toISOString(),
+          narratedRecording: null,
         },
       ],
     });
@@ -411,6 +687,68 @@ describe("GET /api/v1/feedback", () => {
       provider: "r2",
       bucket: STORAGE_BUCKET,
     });
+  });
+
+  it("gives a Feedback about a narrated Recording its duration, and no other Feedback one", async () => {
+    widgetApiPrisma.feedback.findMany.mockResolvedValue([
+      {
+        ...listedFeedbackRow,
+        id: "feedback_narrated",
+        comment: "",
+        clickX: null,
+        clickY: null,
+        selector: null,
+        screenshot: null,
+        recordingForm: "narrated",
+        recordingDurationMs: 102_400,
+      },
+      {
+        ...listedFeedbackRow,
+        recordingForm: "automatic",
+        recordingDurationMs: 12_000,
+      },
+    ]);
+
+    const response = await GET(widgetRequest(ROUTE_URL));
+
+    const body = (await response.json()) as {
+      feedback: { id: string; narratedRecording: unknown }[];
+    };
+    expect(
+      body.feedback.map(({ id, narratedRecording }) => ({
+        id,
+        narratedRecording,
+      })),
+    ).toEqual([
+      { id: "feedback_narrated", narratedRecording: { durationMs: 102_400 } },
+      { id: "feedback_1", narratedRecording: null },
+    ]);
+  });
+
+  it("never returns Custom metadata to a Reviewer", async () => {
+    widgetApiPrisma.feedback.findMany.mockResolvedValue([
+      { ...listedFeedbackRow, customMetadata: { userId: "user_42" } },
+    ]);
+
+    const response = await GET(widgetRequest(ROUTE_URL));
+
+    const body = (await response.json()) as { feedback: object[] };
+    expect(body.feedback[0]).not.toHaveProperty("customMetadata");
+    expect(widgetApiPrisma.feedback.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        omit: expect.objectContaining({ customMetadata: true }),
+      }),
+    );
+  });
+
+  it("never selects the transcript of a narrated Recording", async () => {
+    await GET(widgetRequest(ROUTE_URL));
+
+    const [args] = widgetApiPrisma.feedback.findMany.mock.calls[0] as [
+      { include?: Record<string, unknown>; select?: unknown },
+    ];
+    expect(args.select).toBeUndefined();
+    expect(args.include).not.toHaveProperty("transcript");
   });
 
   it("narrows the list to one page when a url is given", async () => {

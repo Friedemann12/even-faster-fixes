@@ -1,0 +1,29 @@
+"use client";
+
+import { formatVideoUsageLine } from "@/app/_domains/video/_helpers/format-video-usage";
+import { useTRPC } from "@/lib/trpc/trpc-client";
+import { useQuery } from "@tanstack/react-query";
+
+type VideoUsageLineProps = {
+  projectId: string;
+};
+
+// Renders nothing until the usage is known, on error and off cloud: the line
+// is informative, and the upload itself re-checks the quota.
+export function VideoUsageLine({ projectId }: VideoUsageLineProps) {
+  const trpc = useTRPC();
+
+  const { data: usage } = useQuery(
+    trpc.authenticated.projects.video.getUsage.queryOptions({ projectId }),
+  );
+
+  if (!usage?.isCloud) {
+    return null;
+  }
+
+  return (
+    <p className="text-sm text-muted-foreground">
+      {formatVideoUsageLine(usage)}
+    </p>
+  );
+}

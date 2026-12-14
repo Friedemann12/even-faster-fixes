@@ -43,6 +43,13 @@ services:
       # exists. Everyone else needs an invite link.
       SIGNUP_ALLOWED_EMAILS: "${SIGNUP_ALLOWED_EMAILS:-}"
 
+      # Optional: a narrated Recording's voice is transcribed only when a
+      # provider is set (mistral | openai-compatible).
+      TRANSCRIPTION_PROVIDER: "${TRANSCRIPTION_PROVIDER:-}"
+      TRANSCRIPTION_API_KEY: "${TRANSCRIPTION_API_KEY:-}"
+      TRANSCRIPTION_BASE_URL: "${TRANSCRIPTION_BASE_URL:-}"
+      TRANSCRIPTION_MODEL: "${TRANSCRIPTION_MODEL:-}"
+
     # Uploads (screenshots, avatars, logos) live on this volume and are served by
     # the app itself through /api/storage, so no object store is needed. Back it
     # up alongside Postgres.

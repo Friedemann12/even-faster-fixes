@@ -1,3 +1,8 @@
+import { prismaStatusConvergence } from "@/app/_domains/integration/_services/_prisma-status-convergence";
+import {
+  updateStatus,
+  type StatusConvergence,
+} from "@/app/_domains/integration/_services/update-status";
 import { ForbiddenError, NotFoundError } from "@/server/errors/domain-errors";
 import { prisma } from "@workspace/db";
 import type { UpdateFeedbackStatusInput } from "./update-feedback-status.schema";
@@ -9,6 +14,7 @@ export async function updateFeedbackStatus(
     userId,
   }: UpdateFeedbackStatusInput & { userId: string },
   db: typeof prisma = prisma,
+  convergence: StatusConvergence = prismaStatusConvergence(db),
 ) {
   const feedback = await db.feedback.findUnique({
     where: { id: feedbackId },
@@ -29,10 +35,12 @@ export async function updateFeedbackStatus(
     throw new ForbiddenError("Access denied.");
   }
 
-  await db.feedback.update({
-    where: { id: feedbackId },
-    data: { status },
-  });
+  // Dashboard edits are always a human in the inbox, so a no-op still
+  // converges the Trackers (ADR-0007).
+  await updateStatus(
+    { feedbackIds: [feedbackId], status, actor: "user" },
+    convergence,
+  );
 
   return { id: feedbackId };
 }

@@ -12,10 +12,19 @@ model Organization {
   members     Member[]
   invitations Invitation[]
 
+  narratedRecordingUsages       NarratedRecordingUsage[]
+  narratedRecordingLimitNotices NarratedRecordingLimitNotice[]
 
   projects    Project[]
   agentTokens AgentToken[]
 
+  trelloInstallation TrelloInstallation?
+
+  testimonialRequest TestimonialRequest?
+  testimonials       Testimonial[]
+
+  webhookEndpoints WebhookEndpoint[]
+  webhookEvents    WebhookEvent[]
 
   @@unique([slug])
   @@map("organization")
@@ -33,6 +42,7 @@ model Member {
   role           String       @default("member")
 
   assignedFeedback             Feedback[]
+  trelloInstallationsInstalled TrelloInstallation[]
 
   @@index([organizationId])
   @@index([userId])

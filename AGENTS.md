@@ -1,9 +1,5 @@
 ## Approach
 
-- Think before acting. Read existing files before writing code.
-- Be concise in output but thorough in reasoning.
-- Prefer editing over rewriting whole files.
-- Do not re-read files you have already read unless the file may have changed.
 - Skip files over 100KB unless explicitly required.
 - Test your code before declaring done.
 - No sycophantic openers or closing fluff.
@@ -20,11 +16,11 @@
 - Never run production database migrations (`bun run --filter @workspace/db migrate:prod`).
 - Only run development migrations (`bun run --filter @workspace/db migrate:dev`); production migration execution is user-managed.
 - Code identifiers, comments, filenames, schemas: English only.
-- User-facing UI copy: English only. Professional, clear, and concise — match the tone of serious developer tools (e.g., Vercel, Linear, Stripe). No marketing fluff, no casual language, no exclamation marks. Prefer precise, understated wording.
+- User-facing UI copy: English, in the precise, understated register of Vercel, Linear or Stripe. End sentences with periods, never exclamation marks.
 - Never use the em dash character (`—`) in user-facing text. Use a comma, colon, or period instead.
 - All `unstable_cache` usage must include `cacheTags` from `@/server/cache/cache-tags`.
 
-## Code comments
+## Conventions
 
 - Comments exist to capture **decisions**, not describe code. A dev returning in 6 months should understand _why_ the code is this way, not _what_ it does.
 - Comment when: choosing one approach over an obvious alternative, working around a limitation, relying on non-obvious behavior, or enforcing a subtle business rule.

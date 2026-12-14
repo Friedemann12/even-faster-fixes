@@ -1,9 +1,9 @@
 import { prisma } from "@workspace/db";
 import {
+  getEngagedOrganizationWhere,
   nonInternalOrganizationWhere,
   nonInternalSignupWhere,
-} from "../_helpers/internal-accounts";
-import { getEngagedOrganizationWhere } from "../_helpers/engaged-organization-where";
+} from "@/app/_domains/organization";
 
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -31,11 +31,17 @@ export async function getUsageOverview({ now }: GetUsageOverviewInput) {
     });
 
   const [
+    totalUsers,
+    previousTotalUsers,
     signups,
     previousSignups,
     engagedOrganizations,
     previousEngagedOrganizations,
   ] = await Promise.all([
+    prisma.user.count({ where: nonInternalSignupWhere }),
+    prisma.user.count({
+      where: { ...nonInternalSignupWhere, createdAt: { lt: windowStart } },
+    }),
     countSignups(windowStart, now),
     countSignups(previousWindowStart, windowStart),
     countEngagedOrganizations(windowStart, now),
@@ -43,6 +49,7 @@ export async function getUsageOverview({ now }: GetUsageOverviewInput) {
   ]);
 
   return {
+    totalUsers: { current: totalUsers, previous: previousTotalUsers },
     signups: { current: signups, previous: previousSignups },
     engagedOrganizations: {
       current: engagedOrganizations,

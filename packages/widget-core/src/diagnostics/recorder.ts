@@ -20,10 +20,22 @@ const CONSOLE_LEVELS: ConsoleLevel[] = [
 
 type ConsoleMethod = (...args: unknown[]) => void;
 
+/** One entry as it joins the Trail, with the stream it belongs to. */
+export type DiagnosticEntry =
+  | { stream: "console"; entry: ConsoleEntry }
+  | { stream: "network"; entry: NetworkEntry };
+
 export type DiagnosticsRecorder = {
   start: () => void;
   stop: () => void;
   snapshot: () => DiagnosticTrail;
+  /** Empties the Trail, as when a new page session starts. */
+  reset: () => void;
+  /**
+   * Hands every entry recorded from now on to `listener`, whatever the ring
+   * keeps. Returns the function that stops it.
+   */
+  subscribe: (listener: (entry: DiagnosticEntry) => void) => () => void;
 };
 
 export type DiagnosticsRecorderOptions = {
@@ -59,10 +71,22 @@ export function createDiagnosticsRecorder(
 
   const consoleRing: ConsoleEntry[] = [];
   const networkRing: NetworkEntry[] = [];
+  const listeners = new Set<(entry: DiagnosticEntry) => void>();
+
+  function notify(entry: DiagnosticEntry) {
+    listeners.forEach((listener) => {
+      try {
+        listener(entry);
+      } catch {
+        // A listener must never break the host page.
+      }
+    });
+  }
 
   function pushConsole(entry: ConsoleEntry) {
     consoleRing.push(entry);
     if (consoleRing.length > maxEntries) consoleRing.shift();
+    notify({ stream: "console", entry });
   }
 
   function recordNetwork(
@@ -72,14 +96,16 @@ export function createDiagnosticsRecorder(
     startedAt: number,
   ) {
     try {
-      networkRing.push({
+      const entry: NetworkEntry = {
         method,
         url: redactUrl(url),
         status,
         duration: Date.now() - startedAt,
         timestamp: startedAt,
-      });
+      };
+      networkRing.push(entry);
       if (networkRing.length > maxEntries) networkRing.shift();
+      notify({ stream: "network", entry });
     } catch {
       // Recording must never break the host page.
     }
@@ -220,7 +246,19 @@ export function createDiagnosticsRecorder(
     };
   }
 
-  return { start, stop, snapshot };
+  function reset() {
+    consoleRing.length = 0;
+    networkRing.length = 0;
+  }
+
+  function subscribe(listener: (entry: DiagnosticEntry) => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  return { start, stop, snapshot, reset, subscribe };
 }
 
 function serializeArgs(args: unknown[], maxBytes: number): string {

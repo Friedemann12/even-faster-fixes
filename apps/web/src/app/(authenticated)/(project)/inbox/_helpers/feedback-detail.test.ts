@@ -3,7 +3,9 @@ import {
   formatElementForCopy,
   formatEnvironment,
   formatPagePath,
+  getCustomMetadataRows,
   getElementContext,
+  getFeedbackDetailSections,
 } from "./feedback-detail";
 
 const baseFeedback = {
@@ -47,6 +49,58 @@ describe("getElementContext", () => {
     });
 
     expect(element.hasContext).toBe(true);
+  });
+});
+
+describe("getElementContext for an area Selection", () => {
+  const areaFeedback = {
+    ...baseFeedback,
+    selector: "main > section.hero",
+    metadata: {
+      elementDescription: "section.hero",
+      reactComponentPath: "<App> <Hero>",
+      sourceFile: "src/hero.tsx",
+      selection: {
+        viewport: { width: 1280, height: 720 },
+        area: { left: 320, top: 180, width: 640, height: 360 },
+      },
+    },
+  };
+
+  it("reads the area's size and its container as the element fields", () => {
+    expect(getElementContext(areaFeedback)).toMatchObject({
+      area: { width: 640, height: 360 },
+      description: "section.hero",
+      components: ["App", "Hero"],
+      sourceFile: "src/hero.tsx",
+      selector: "main > section.hero",
+      hasContext: true,
+    });
+  });
+
+  it("has context with no container details known", () => {
+    const element = getElementContext({
+      ...baseFeedback,
+      metadata: { selection: areaFeedback.metadata.selection },
+    });
+
+    expect(element.hasContext).toBe(true);
+  });
+
+  it("copies the container labelled as inside, never as the element", () => {
+    expect(formatElementForCopy(getElementContext(areaFeedback))).toBe(
+      [
+        "Area: 640×360",
+        "Inside: section.hero",
+        "Source file: src/hero.tsx",
+        "Component tree: <App> <Hero>",
+        "DOM selector: main > section.hero",
+      ].join("\n"),
+    );
+  });
+
+  it("has no area for an element Selection", () => {
+    expect(getElementContext(baseFeedback).area).toBeNull();
   });
 });
 
@@ -105,6 +159,84 @@ describe("formatEnvironment", () => {
     expect(formatEnvironment(baseFeedback)).toEqual({
       browser: null,
       details: null,
+    });
+  });
+});
+
+describe("getCustomMetadataRows", () => {
+  it("keeps the declared order and formats each primitive", () => {
+    expect(
+      getCustomMetadataRows({
+        userId: "user_42",
+        seats: 3,
+        beta: true,
+        trial: false,
+        plan: null,
+      }),
+    ).toEqual([
+      { key: "userId", value: "user_42" },
+      { key: "seats", value: "3" },
+      { key: "beta", value: "true" },
+      { key: "trial", value: "false" },
+      { key: "plan", value: "null" },
+    ]);
+  });
+
+  it("yields no rows for a null column", () => {
+    expect(getCustomMetadataRows(null)).toEqual([]);
+  });
+});
+
+describe("getFeedbackDetailSections", () => {
+  it("shows every page section and no Video line for a page Feedback", () => {
+    expect(
+      getFeedbackDetailSections({
+        ...baseFeedback,
+        pageUrl: "https://example.com/pricing",
+        videoId: null,
+      }),
+    ).toEqual({
+      page: true,
+      video: false,
+      elementContext: true,
+      environment: true,
+      customMetadata: true,
+      diagnostics: true,
+    });
+  });
+
+  it("keeps Environment for a video Feedback that captured some of it", () => {
+    expect(
+      getFeedbackDetailSections({
+        ...baseFeedback,
+        browserName: "Firefox",
+        pageUrl: null,
+        videoId: "video_1",
+      }),
+    ).toEqual({
+      page: false,
+      video: true,
+      elementContext: false,
+      environment: true,
+      customMetadata: false,
+      diagnostics: false,
+    });
+  });
+
+  it("drops Environment for a video Feedback that captured none of it", () => {
+    expect(
+      getFeedbackDetailSections({
+        ...baseFeedback,
+        pageUrl: null,
+        videoId: "video_1",
+      }),
+    ).toEqual({
+      page: false,
+      video: true,
+      elementContext: false,
+      environment: false,
+      customMetadata: false,
+      diagnostics: false,
     });
   });
 });
