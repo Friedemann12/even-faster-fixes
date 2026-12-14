@@ -84,16 +84,25 @@ describe("readRecordingFile", () => {
     ).toEqual({ readable: false, reason: "unknown-format-version" });
   });
 
-  it("refuses a file over the default bound", async () => {
-    const bomb = asFile(
-      gzipSync(Buffer.alloc(RECORDING_MAX_DECOMPRESSED_BYTES + 1)),
-    );
+  it(
+    "refuses a file over the default bound",
+    async () => {
+      const bomb = asFile(
+        gzipSync(Buffer.alloc(RECORDING_MAX_DECOMPRESSED_BYTES + 1)),
+      );
 
-    expect(await readRecordingFile({ file: bomb, formatVersion: 1 })).toEqual({
-      readable: false,
-      reason: "too-large",
-    });
-  });
+      expect(await readRecordingFile({ file: bomb, formatVersion: 1 })).toEqual(
+        {
+          readable: false,
+          reason: "too-large",
+        },
+      );
+    },
+    // Node's DecompressionStream hands out 16 KiB chunks with no way to ask
+    // for larger ones, so reaching the bound takes ~4000 reads: under a busy
+    // CPU (turbo runs every package's suite at once) that passes 5 seconds.
+    20_000,
+  );
 
   it("stops inflating at the bound, before the end of the file", async () => {
     // Without its trailer, inflating to the end fails as not gzip: a
